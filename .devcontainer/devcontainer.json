@@ -1,0 +1,24 @@
+{
+  "name": "Kron OS",
+  "dockerComposeFile": "../docker-compose.yml",
+  "service": "kron",
+  "workspaceFolder": "/kron",
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "esbenp.prettier-vscode",
+        "dbaeumer.vscode-eslint",
+        "editorconfig.editorconfig",
+        "tamasfe.even-better-toml",
+        "ms-azuretools.vscode-docker",
+        "vadimcn.vscode-lldb",
+        "ms-vscode.wasm-dwarf-debugging",
+        "eamodio.gitlens"
+      ]
+    }
+  },
+
+  "postCreateCommand": "pnpm install"
+}

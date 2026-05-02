@@ -1,0 +1,13 @@
+FROM rust:1.95.0-bookworm
+
+# ベースイメージにRustが含まれているのでそのままインストール可能
+RUN curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh \
+    && curl -L https://github.com/mozilla/sccache/releases/download/v0.8.2/sccache-v0.8.2-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp \
+    && mv /tmp/sccache-v0.8.2-x86_64-unknown-linux-musl/sccache /usr/local/bin/ \
+    && rm -rf /tmp/sccache-*
+
+RUN groupadd -g 1000 kron && useradd -u 1000 -g kron -m -s /bin/bash kron
+USER kron
+ENV RUSTC_WRAPPER=sccache
+
+WORKDIR /kron/kernel
