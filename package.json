@@ -1,0 +1,41 @@
+{
+  "name": "kron",
+  "private": true,
+  "engines": {
+    "node": ">=24.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "build": "node tools/build/index.mjs",
+    "deploy": "pnpm build && clasp push",
+    "format": "prettier --write .",
+    "repomix": "repomix"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^20.5.3",
+    "@commitlint/config-conventional": "^20.5.3",
+    "@eslint/js": "10.0.1",
+    "@google/clasp": "3.3.0",
+    "@types/google-apps-script": "2.0.8",
+    "@types/node": "25.6.0",
+    "esbuild": "0.28.0",
+    "eslint": "10.2.1",
+    "eslint-config-prettier": "10.1.8",
+    "husky": "9.1.7",
+    "lint-staged": "16.4.0",
+    "prettier": "3.8.3",
+    "repomix": "1.14.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.59.1"
+  },
+  "lint-staged": {
+    "*.{ts,mjs,json,md}": [
+      "prettier --write",
+      "eslint --fix"
+    ],
+    "*.rs": [
+      "rustfmt",
+      "cargo clippy -- -D warnings"
+    ]
+  }
+}

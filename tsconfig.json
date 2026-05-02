@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    /* モダンな言語機能とモジュール解決 */
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    /* 厳格な型チェック (Clean Architecture に必須) */
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "forceConsistentCasingInFileNames": true,
+    /* 相互運用性とビルド設定 */
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    /* ルートパスの解決 (モノレポ用) */
+    "baseUrl": ".",
+    "ignoreDeprecations": "6.0",
+    "paths": {
+      "@kron/*": ["packages/*"]
+    }
+  },
+  "include": [
+    "web/**/*.ts",
+    "cloud/**/*.ts",
+    "packages/**/*.ts",
+    "tools/**/*.mjs",
+    "tools/**/*.ts"
+  ],
+  "exclude": ["node_modules", "dist", "target"]
+}

@@ -1,0 +1,37 @@
+{
+  "editor.formatOnSave": true,
+  "editor.defaultFormatter": "esbenp.prettier-vscode",
+  "editor.codeActionsOnSave": {
+    "source.fixAll.eslint": "explicit"
+  },
+  // VSCode組み込みのフォーマッターを無効化（配列改行問題の元凶）
+  "json.format.enable": false,
+  "js/ts.format.enabled": false,
+  // 言語ごとのフォーマッターを明示
+  "[typescript]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[javascript]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[json]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[jsonc]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  "[markdown]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode"
+  },
+  // Rustのフォーマットは rust-analyzer に一任
+  "[rust]": {
+    "editor.defaultFormatter": "rust-lang.rust-analyzer"
+  },
+  "rust-analyzer.linkedProjects": ["./Cargo.toml"],
+  // Prettierの厳格化
+  "prettier.requireConfig": true,
+  "prettier.useEditorConfig": true,
+  "prettier.prettierPath": "./node_modules/prettier",
+  // ESLint にプロジェクトのルートディレクトリを明示的に認識させる
+  "eslint.workingDirectories": ["./"]
+}
