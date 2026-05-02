@@ -1,0 +1,22 @@
+{
+  "output": {
+    "filePath": "repomix-output.xml",
+    "style": "xml"
+  },
+  "ignore": {
+    "useGitignore": true,
+    "customPatterns": [
+      ".devcontainer/",
+      ".github/",
+      ".vscode/",
+      ".husky/",
+      "**/target/",
+      "**/node_modules/",
+      "**/dist/",
+      "**/*.log",
+      "pnpm-lock.yaml",
+      "Cargo.lock",
+      "repomix-output.**"
+    ]
+  }
+}
