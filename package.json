@@ -9,11 +9,14 @@
     "build": "node tools/build/index.mjs",
     "deploy": "pnpm build && clasp push",
     "format": "prettier --write .",
-    "repomix": "repomix"
+    "lint": "eslint .",
+    "lint:fix": "eslint --fix .",
+    "repomix": "repomix --config repomix.config.json",
+    "test": "vitest"
   },
   "devDependencies": {
-    "@commitlint/cli": "^20.5.3",
-    "@commitlint/config-conventional": "^20.5.3",
+    "@commitlint/cli": "20.5.3",
+    "@commitlint/config-conventional": "20.5.3",
     "@eslint/js": "10.0.1",
     "@google/clasp": "3.3.0",
     "@types/google-apps-script": "2.0.8",
@@ -26,7 +29,8 @@
     "prettier": "3.8.3",
     "repomix": "1.14.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.59.1"
+    "typescript-eslint": "8.59.1",
+    "vitest": "4.1.5"
   },
   "lint-staged": {
     "*.{ts,mjs,json,md}": [
