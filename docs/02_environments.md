@@ -44,3 +44,28 @@ Kron OS は TypeScript と Rust を統合したモノレポ構成をとるため
   - **将来の展望**: 重い処理は Web Worker 内に WASM をロードして実行する非同期アーキテクチャを検討する。
 - **考慮2: ブラウザストレージの永続性 (IndexedDB)**
   - **対策**: 重要なユーザーデータは必ず GAS を経由して Google Drive (`/mnt/gdrive`) へ永続化する。
+
+## 3. テストスタック (Testing Stack)
+
+Kron OS の品質を担保するため、以下の多層的なテスト環境を構築する。
+
+### 3.1 ユニット・統合テスト
+
+- **Kernel (Rust)**: `cargo test` & `wasm-bindgen-test`
+  - VFS ルーティングロジック、シェルパーサー、バイナリコマンドの純粋論理を検証。
+- **Web (TypeScript)**: `Vitest` & `Testing Library`
+  - UI コンポーネントの状態遷移、および各 Adapter のモックテスト。
+- **Cloud (GAS)**: `Jest`
+  - GAS 固有のオブジェクトをモックし、サーバーサイドロジックを単体検証。
+
+### 3.2 E2E (End-to-End) テスト
+
+- **Tool**: `Playwright`
+  - ブラウザを実起動し、ターミナルへの入力から WASM 実行、モックストレージへの反映までの一連のフローをテスト。
+
+---
+
+## 4. 将来的な展望 (Cloud Layer Roadmap)
+
+現在の `cloud/gas` レイヤーは Google Workspace への容易なアクセスのために GAS で実装されているが、将来的にはパフォーマンスとポータビリティを追求し、**Cloud 側の全ロジックも Rust (WebAssembly / Cloudflare Workers 等)** へのリプレイスを計画している。
+そのため、現在の `cloud` レイヤーの責務は「API エンドポイント」に限定し、ビジネスロジックの混入を避ける。

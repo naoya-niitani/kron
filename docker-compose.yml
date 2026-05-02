@@ -7,7 +7,6 @@ services:
     container_name: kron
     volumes:
       - .:/kron:cached
-      - kron_cargo_registry:/home/node/.cargo/registry
     command: /bin/sh -c "while sleep 1000; do :; done"
     user: node
 
@@ -32,7 +31,6 @@ services:
     container_name: kron-kernel
     volumes:
       - .:/kron:cached
-      - kron_cargo_registry:/usr/local/cargo/registry
     command: /bin/sh -c "while sleep 1000; do :; done"
     user: kron
 
@@ -46,6 +44,3 @@ services:
       - .:/kron:cached
     command: /bin/sh -c "while sleep 1000; do :; done"
     user: node
-
-volumes:
-  kron_cargo_registry:

@@ -24,3 +24,10 @@ strip = true        # シンボル削除
 [profile.dev]
 opt-level = 0
 debug = true        # ブラウザの開発者ツールでWASMのデバッグを可能にする
+
+# --------------------------------
+# ワークスペース共通の依存関係 (バージョンの一元管理)
+# --------------------------------
+[workspace.dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-test = "0.3"

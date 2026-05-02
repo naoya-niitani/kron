@@ -22,12 +22,6 @@
       "@kron/*": ["packages/*"]
     }
   },
-  "include": [
-    "web/**/*.ts",
-    "cloud/**/*.ts",
-    "packages/**/*.ts",
-    "tools/**/*.mjs",
-    "tools/**/*.ts"
-  ],
+  "include": ["web/**/*.ts", "cloud/**/*.ts", "packages/**/*.ts", "*.ts", "tools/**/*.mjs"],
   "exclude": ["node_modules", "dist", "target"]
 }
