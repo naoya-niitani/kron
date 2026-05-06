@@ -2,22 +2,26 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "🖥️ Debug Web (Frontend)",
       "type": "chrome",
       "request": "launch",
-      "name": "Launch Kron OS (Chrome)",
       "url": "http://localhost:3000",
-      "webRoot": "${workspaceFolder}",
-      "preLaunchTask": "Start Dev Server",
-      "sourceMaps": true
+      "webRoot": "${workspaceFolder}/web",
+      "preLaunchTask": "dev"
     },
     {
-      "type": "lldb",
-      "request": "launch",
-      "name": "Debug Rust Kernel (Native Tests)",
-      "cargo": {
-        "args": ["test", "--workspace"]
-      },
-      "args": []
+      "name": "☁️ Debug API (Hono)",
+      "type": "node",
+      "request": "attach",
+      "port": 9229,
+      "restart": true,
+      "skipFiles": ["<node_internals>/**"]
+    }
+  ],
+  "compounds": [
+    {
+      "name": "🚀 Debug Full Stack",
+      "configurations": ["🖥️ Debug Web (Frontend)", "☁️ Debug API (Hono)"]
     }
   ]
 }

@@ -1,5 +1,5 @@
 packages:
-  - 'web/*'
-  - 'cloud/*'
+  - 'web'
+  - 'cloud'
   - 'packages/*'
   - 'tools/*'

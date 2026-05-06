@@ -2,19 +2,16 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Start Dev Server",
+      "label": "dev",
       "type": "shell",
-      // ※後ほど tools/build/ にホットリロード用スクリプトを作ります
       "command": "pnpm run dev",
       "isBackground": true,
       "problemMatcher": {
-        "pattern": {
-          "regexp": "^$"
-        },
+        "pattern": { "regexp": "^$" },
         "background": {
           "activeOnStart": true,
-          "beginsPattern": "build started",
-          "endsPattern": "build finished"
+          "beginsPattern": "Scope:",
+          "endsPattern": "(ready in|is running on)"
         }
       }
     }

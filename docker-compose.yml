@@ -3,44 +3,23 @@ services:
   kron:
     build:
       context: .
-      dockerfile: .devcontainer/Dockerfile
+      dockerfile: infra/local/devcontainer/Dockerfile
+      args:
+        APP_DIR: ${APP_DIR}
     container_name: kron
-    volumes:
-      - .:/kron:cached
-    command: /bin/sh -c "while sleep 1000; do :; done"
-    user: node
-
-  # 🖥️ フロントエンド UI 実行用
-  web:
-    build:
-      context: ./web
-      dockerfile: Dockerfile.dev
-    container_name: kron-web
-    volumes:
-      - .:/kron:cached
     ports:
-      - '3000:3000'
-    command: /bin/sh -c "while sleep 1000; do :; done"
-    user: node
-
-  # 🦀 OS カーネル (WASM) 実行用
-  kernel:
-    build:
-      context: ./kernel
-      dockerfile: Dockerfile.dev
-    container_name: kron-kernel
+      - '${VITE_PORT}:${VITE_PORT}'
     volumes:
-      - .:/kron:cached
+      - .:${APP_DIR}:cached
     command: /bin/sh -c "while sleep 1000; do :; done"
-    user: kron
 
-  # ☁️ GAS 実行・デプロイ用
-  cloud:
+  # ☁️ 疑似クラウドストレージ (Rclone WebDAV)
+  webdav:
     build:
-      context: ./cloud
-      dockerfile: Dockerfile.dev
-    container_name: kron-cloud
+      context: ./infra/local/rclone
+      dockerfile: Dockerfile
+    container_name: kron-webdav
+    # 今後は GAS (モック) コンテナからのみアクセスされる想定です
+    command: serve webdav /data --addr :${WEBDAV_PORT} --user ${WEBDAV_USER} --pass ${WEBDAV_PASS}
     volumes:
-      - .:/kron:cached
-    command: /bin/sh -c "while sleep 1000; do :; done"
-    user: node
+      - ./tools/mock-data:/data:cached
