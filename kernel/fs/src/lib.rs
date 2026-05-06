@@ -1,7 +1,8 @@
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn test_fs_init() {
-        assert!(true, "VFS initialized");
-    }
-}
+pub mod memory;
+pub mod router;
+pub mod traits;
+pub mod types;
+
+pub use router::VfsRouter;
+pub use traits::FileSystem;
+pub use types::{FileMetadata, FileType, VfsError};

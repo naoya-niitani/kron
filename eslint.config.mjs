@@ -7,7 +7,7 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   eslintConfigPrettier, // Prettierと競合するESLintのルールをオフにする
   {
-    ignores: ['dist/**', 'target/**', 'node_modules/**', 'tools/**/*.mjs'],
+    ignores: ['**/dist/**', 'target/**', 'node_modules/**', 'tools/**/*.mjs'],
   },
   {
     rules: {

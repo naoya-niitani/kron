@@ -5,6 +5,8 @@ edition = "2024"
 
 [dependencies]
 wasm-bindgen = { workspace = true }
+fs = { path = "../fs" }
+js-sys = "0.3"
 
 [dev-dependencies]
 wasm-bindgen-test = { workspace = true }

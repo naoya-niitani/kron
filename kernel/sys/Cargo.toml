@@ -3,8 +3,19 @@ name = "sys"
 version = "0.1.0"
 edition = "2024"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 wasm-bindgen = { workspace = true }
+fs = { path = "../fs" }
+driver = { path = "../driver" }
 
 [dev-dependencies]
 wasm-bindgen-test = { workspace = true }
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
+[package.metadata.wasm-pack.profile.dev]
+wasm-opt = false

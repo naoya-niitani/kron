@@ -7,7 +7,8 @@
   },
   "scripts": {
     "dev": "pnpm --filter \"@kron/*\" --parallel run dev",
-    "build": "node tools/build/index.mjs",
+    "build:wasm": "wasm-pack build kernel/sys --target web --out-dir ../../web/dist/wasm",
+    "build": "pnpm build:wasm && node tools/build/index.mjs",
     "deploy": "pnpm build && clasp push",
     "format": "prettier --write .",
     "lint": "eslint .",
