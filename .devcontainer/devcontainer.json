@@ -2,8 +2,7 @@
   "name": "Kron OS",
   "dockerComposeFile": "../docker-compose.yml",
   "service": "kron",
-  "workspaceFolder": "/kron",
-
+  "workspaceFolder": "/var/www/kron",
   "customizations": {
     "vscode": {
       "extensions": [
@@ -19,6 +18,5 @@
       ]
     }
   },
-
   "postCreateCommand": "pnpm install"
 }

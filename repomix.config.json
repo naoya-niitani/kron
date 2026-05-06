@@ -10,6 +10,7 @@
       ".github/",
       ".vscode/",
       ".husky/",
+      ".pnpm-store/",
       "**/target/",
       "**/node_modules/",
       "**/dist/",

@@ -6,7 +6,6 @@ pnpm-debug.log
 
 # Build Outputs
 dist/
-build/
 
 # Rust & WASM
 target/
