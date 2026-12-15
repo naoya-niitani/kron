@@ -39,21 +39,31 @@ flowchart LR
 ```text
 kron/
 ├── .devcontainer/
-├── .github/
 ├── .vscode/
-├── docs/
+├── core/               # `kron_core`: Pure node state, 3-layer boundary, events, peers & autonomy
+├── cli/                # `cli`: Virtual-FS REPL / single-shot CLI, /proc sampling, raw TTY input
+├── docs/               # Architecture, PoC plan, environment, and `command.md` spec
 ├── infra/
-├── src/
+├── tools/
 ├── Cargo.toml
 ├── rust-toolchain.toml
 └── README.md
-
 ```
+
+---
+
+## Current Status (Implemented vs. Upcoming)
+
+| Status | Scope | Details |
+| :--- | :--- | :--- |
+| **Implemented & Tested** | **`kron_core` ([core/src/lib.rs](core/src/lib.rs))** | `Stable` / `Trial` / `Rollback` FSM, 3-layer boundary (`GenerationBound`, `Metabolic`, `IrreversibleCounter`, `IrreversibleSecret`), bounded event ring buffer + kind/limit queries, `PeerState` / `PeerClusterSummary` staleness tracking, deterministic `AutonomyPolicy` / `evaluate_autonomy` / `step_autonomy` (17 unit tests) |
+| **Implemented & Tested** | **`cli` ([cli/src/main.rs](cli/src/main.rs))** | Virtual FS (`/`, `/state`, `/generations`, `/layers`, `/events`, `/proc`, `/peers`, `/tmp`), navigation/file/node/cluster commands ([docs/command.md](docs/command.md)), `/proc/loadavg` & `/proc/meminfo` sampling, raw Linux TTY line editing with non-TTY fallback (12 unit tests) |
+| **Upcoming PoC Steps** | **Runtime & Distribution** | Actual 2-node network transport, isolated worker / local AI inference hookup, append-only hash-chain ledger verification, fault injection, and minimal Linux boot / GUI entry |
 
 ---
 
 ## Quick Start (15–30 Min Loop)
 
-1. **Enter the `node` environment** (`infra/node` / Dev Container in `~/dev/kron`).
-2. **Pick one atomic target** achievable in 15–30 minutes (e.g., a single test, a monotone counter guard, or a minimal boot/UI check).
-3. **Verify & record** with `cargo test` / `cargo clippy`, commit cleanly, and sync any shifted premises in `docs/`.
+1. **Enter the `node` environment** (`infra/docker/node` / Dev Container).
+2. **Pick one atomic target** achievable in 15–30 minutes (e.g., a single test, a monotone counter guard, or a CLI command).
+3. **Verify & record** with `cargo fmt --check`, `cargo clippy --workspace --all-targets`, and `cargo test --workspace`, then sync any shifted premises in `docs/`.

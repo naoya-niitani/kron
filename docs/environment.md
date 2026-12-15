@@ -63,7 +63,7 @@ flowchart LR
 | 用途 | コマンド | 確認するポイント |
 | --- | --- | --- |
 | **単体テスト実行** | `cargo test --workspace` | `kron_core` の状態遷移・単調増加・3 層境界のロールバック挙動が壊れていないか |
-| **対話シェル・単発実行** | `cargo run -p cli` | `pwd` / `ls` / `cd` / `cat` / `stat` / `health` / `history` / `trial` / `commit` / `rollback` / `sample-load` / `sample-mem` が意図通り動くか |
+| **対話シェル・単発実行** | `cargo run -p cli` | `pwd` / `ls` / `cd` / `cat` / `stat` / `tree` / `find` / `trial` / `commit` / `rollback` / `sample-load` / `sample-mem` / `events` / `peers` / `autonomy` が意図通り動くか（詳細は [`command.md`](./command.md)） |
 | **静的解析チェック** | `cargo clippy --workspace --all-targets` | 警告や不自然な実装が残っていないか |
 | **フォーマット確認** | `cargo fmt --check` | コード書式が統一されているか |
 
