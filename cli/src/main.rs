@@ -1,4 +1,4 @@
-use kron_core::NodeCore;
+use kron_core::{EventKindFilter, NodeCore};
 use std::collections::BTreeMap;
 use std::env;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
@@ -216,9 +216,11 @@ impl ShellState {
                 st.profile, load, st.secret_fingerprint
             )),
             "/events" => Ok(format!(
-                "latest={}\ncount={}\nlist={} entries",
+                "latest={}\ncount={}\ncapacity={}\ndropped={}\nlist={} entries",
                 self.format_latest_event(),
                 self.node.event_count(),
+                self.node.event_capacity(),
+                self.node.dropped_events(),
                 self.node.event_count()
             )),
             "/proc" => Ok("loadavg\nmeminfo".to_string()),
@@ -347,10 +349,12 @@ impl ShellState {
                 "path=/layers/secret_fingerprint kind=entry dir=/layers layer=irreversible writable=false rollback=immutable"
                     .to_string()
             }
-            "/events" => {
-                "path=/events kind=directory domain=event_log writable=false rollback=monotonic_append"
-                    .to_string()
-            }
+            "/events" => format!(
+                "path=/events kind=directory domain=event_log count={} capacity={} dropped={} writable=false rollback=monotonic_append",
+                self.node.event_count(),
+                self.node.event_capacity(),
+                self.node.dropped_events()
+            ),
             "/events/latest" | "/events/count" | "/events/list" => format!(
                 "path={path} kind=entry dir=/events layer=event_log writable=false rollback=monotonic_append"
             ),
@@ -655,15 +659,25 @@ impl ShellState {
         )
     }
 
-    fn write_events(&mut self, drain: bool, out: &mut dyn Write) -> io::Result<()> {
-        let list = if drain {
-            self.node.drain_events()
-        } else {
-            self.node.events()
-        };
+    fn write_events(&mut self, query: EventsQuery, out: &mut dyn Write) -> io::Result<()> {
+        if query.drain {
+            let list = self.node.drain_events();
+            if list.is_empty() {
+                return writeln!(out, "(no events yet)");
+            }
+            for ev in list {
+                writeln!(out, "seq={}: {:?}", ev.seq, ev.kind)?;
+            }
+            return Ok(());
+        }
 
-        if list.is_empty() {
+        if self.node.event_count() == 0 {
             return writeln!(out, "(no events yet)");
+        }
+
+        let list = self.node.query_events(query.kind, query.limit);
+        if list.is_empty() {
+            return writeln!(out, "(no matching events)");
         }
 
         for ev in list {
@@ -847,29 +861,28 @@ impl ShellState {
                 let _ = self.write_status(out);
             }
             "sample-load" => {
-                let sample = read_linux_load_sample(&self.proc_root.join("loadavg"))
+                let info = read_linux_load_sample(&self.proc_root.join("loadavg"))
                     .map_err(|err| CommandError::new(1, format!("sample-load error: {err}")))?;
-                self.node.record_load(sample);
-                let _ = writeln!(out, "sampled /proc/loadavg -> load_sample={sample}");
+                self.node.record_load(info.sample);
+                let _ = writeln!(
+                    out,
+                    "sampled /proc/loadavg (1m={:.2}) -> load_sample={}",
+                    info.raw_1m, info.sample
+                );
             }
             "sample-mem" => {
-                let pct = read_linux_mem_usage_pct(&self.proc_root.join("meminfo"))
+                let info = read_linux_mem_usage_pct(&self.proc_root.join("meminfo"))
                     .map_err(|err| CommandError::new(1, format!("sample-mem error: {err}")))?;
-                self.node.record_load(pct);
-                let _ = writeln!(out, "sampled /proc/meminfo -> load_sample={pct}%");
+                self.node.record_load(info.pct);
+                let _ = writeln!(
+                    out,
+                    "sampled /proc/meminfo (used={}/{} KiB) -> load_sample={}%",
+                    info.used_kib, info.total_kib, info.pct
+                );
             }
             "events" => {
-                let drain = match args.first().copied() {
-                    None => false,
-                    Some("drain") => true,
-                    Some(other) => {
-                        return Err(CommandError::new(
-                            2,
-                            format!("usage: events [drain] (unexpected '{other}')"),
-                        ));
-                    }
-                };
-                let _ = self.write_events(drain, out);
+                let query = parse_events_args(args)?;
+                let _ = self.write_events(query, out);
             }
             other => {
                 return Err(CommandError::new(
@@ -882,11 +895,99 @@ impl ShellState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EventsQuery {
+    drain: bool,
+    kind: Option<EventKindFilter>,
+    limit: Option<usize>,
+}
+
+fn parse_event_kind_arg(raw: &str) -> Result<EventKindFilter, CommandError> {
+    EventKindFilter::parse(raw).ok_or_else(|| {
+        CommandError::new(
+            2,
+            format!(
+                "events: unknown kind '{raw}' (valid: tick, health, load, trial, commit, rollback)"
+            ),
+        )
+    })
+}
+
+fn parse_events_args(args: &[&str]) -> Result<EventsQuery, CommandError> {
+    let mut drain = false;
+    let mut kind: Option<EventKindFilter> = None;
+    let mut limit: Option<usize> = None;
+    let mut i = 0;
+
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "drain" {
+            if drain {
+                return Err(CommandError::new(2, "usage: events: duplicate 'drain'"));
+            }
+            drain = true;
+        } else if arg == "--kind" || arg == "-k" {
+            i += 1;
+            let Some(&raw_kind) = args.get(i) else {
+                return Err(CommandError::new(
+                    2,
+                    format!("events: '{arg}' requires a kind value"),
+                ));
+            };
+            if kind.is_some() {
+                return Err(CommandError::new(
+                    2,
+                    "events: duplicate kind filter specified",
+                ));
+            }
+            kind = Some(parse_event_kind_arg(raw_kind)?);
+        } else if let Some(raw_kind) = arg.strip_prefix("--kind=") {
+            if kind.is_some() {
+                return Err(CommandError::new(
+                    2,
+                    "events: duplicate kind filter specified",
+                ));
+            }
+            kind = Some(parse_event_kind_arg(raw_kind)?);
+        } else if let Ok(n) = arg.parse::<usize>() {
+            if limit.is_some() {
+                return Err(CommandError::new(2, "events: duplicate count specified"));
+            }
+            limit = Some(n);
+        } else if let Some(parsed) = EventKindFilter::parse(arg) {
+            if kind.is_some() {
+                return Err(CommandError::new(
+                    2,
+                    "events: duplicate kind filter specified",
+                ));
+            }
+            kind = Some(parsed);
+        } else {
+            return Err(CommandError::new(
+                2,
+                format!(
+                    "usage: events [drain | [n] [--kind <tick|health|load|trial|commit|rollback>]] (unexpected '{arg}')"
+                ),
+            ));
+        }
+        i += 1;
+    }
+
+    if drain && (kind.is_some() || limit.is_some()) {
+        return Err(CommandError::new(
+            2,
+            "events: 'drain' cannot be combined with kind filter or count limit",
+        ));
+    }
+
+    Ok(EventsQuery { drain, kind, limit })
+}
+
 fn help_text() -> &'static str {
     concat!(
         "navigation: pwd, ls [path], cd [path], cat <target>, stat [path], tree [path], find [path]\n",
         "files/util: touch <target>, write <target> <value...>, rm <target>, reset [target], echo <text...>, clear, history, help, exit|quit\n",
-        "node/gen  : status, tick [n], health [true|false], load <u32>, sample-load, sample-mem, trial [mode], commit, rollback, events [drain]\n",
+        "node/gen  : status, tick [n], health [true|false], load <u32>, sample-load, sample-mem, trial [mode], commit, rollback, events [drain | [n] [--kind <kind>]]\n",
         "keys (TTY): Up/Down history, Left/Right/Home/End/Backspace/Delete edit, Ctrl+C cancel, Ctrl+D eof, Ctrl+L clear"
     )
 }
@@ -897,14 +998,19 @@ fn read_proc_text(path: &Path) -> Result<String, CommandError> {
     Ok(raw.trim_end().to_string())
 }
 
-fn read_linux_load_sample(path: &Path) -> Result<u32, String> {
+struct LoadSampleInfo {
+    raw_1m: f64,
+    sample: u32,
+}
+
+fn read_linux_load_sample(path: &Path) -> Result<LoadSampleInfo, String> {
     let raw = std::fs::read_to_string(path)
         .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
     let first = raw
         .split_whitespace()
         .next()
         .ok_or_else(|| format!("empty {}", path.display()))?;
-    let load_1m: f32 = first
+    let load_1m: f64 = first
         .parse()
         .map_err(|err| format!("invalid loadavg value '{first}': {err}"))?;
 
@@ -913,15 +1019,24 @@ fn read_linux_load_sample(path: &Path) -> Result<u32, String> {
     }
 
     let scaled = (load_1m * 100.0).round();
-    let sample = if scaled >= u32::MAX as f32 {
+    let sample = if scaled >= u32::MAX as f64 {
         u32::MAX
     } else {
         scaled as u32
     };
-    Ok(sample)
+    Ok(LoadSampleInfo {
+        raw_1m: load_1m,
+        sample,
+    })
 }
 
-fn read_linux_mem_usage_pct(path: &Path) -> Result<u32, String> {
+struct MemSampleInfo {
+    total_kib: u64,
+    used_kib: u64,
+    pct: u32,
+}
+
+fn read_linux_mem_usage_pct(path: &Path) -> Result<MemSampleInfo, String> {
     let raw = std::fs::read_to_string(path)
         .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
 
@@ -933,12 +1048,12 @@ fn read_linux_mem_usage_pct(path: &Path) -> Result<u32, String> {
         let Some(key) = parts.next() else {
             continue;
         };
-        let Some(val_str) = parts.next() else {
-            continue;
-        };
 
         match key {
             "MemTotal:" => {
+                let val_str = parts
+                    .next()
+                    .ok_or_else(|| "missing value for MemTotal in /proc/meminfo".to_string())?;
                 mem_total_kib = Some(
                     val_str
                         .parse::<u64>()
@@ -946,6 +1061,9 @@ fn read_linux_mem_usage_pct(path: &Path) -> Result<u32, String> {
                 );
             }
             "MemAvailable:" => {
+                let val_str = parts
+                    .next()
+                    .ok_or_else(|| "missing value for MemAvailable in /proc/meminfo".to_string())?;
                 mem_available_kib = Some(
                     val_str
                         .parse::<u64>()
@@ -969,8 +1087,12 @@ fn read_linux_mem_usage_pct(path: &Path) -> Result<u32, String> {
     }
 
     let used = total.saturating_sub(available);
-    let pct = ((used.saturating_mul(100)).saturating_add(total / 2)) / total;
-    Ok(pct.min(100) as u32)
+    let pct = (((used as u128 * 100) + (total as u128 / 2)) / (total as u128)).min(100) as u32;
+    Ok(MemSampleInfo {
+        total_kib: total,
+        used_kib: used,
+        pct,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1811,5 +1933,158 @@ mod tests {
             read_key_event(&mut cursor).expect("decode utf8"),
             Some(KeyEvent::Char('あ'))
         );
+    }
+
+    #[test]
+    fn events_command_supports_filters_limits_and_error_cases() {
+        let mut shell = ShellState::new();
+        run(&mut shell, "tick 2");
+        run(&mut shell, "load 15");
+        run(&mut shell, "health false");
+        run(&mut shell, "load 35");
+        run(&mut shell, "trial fast");
+        run(&mut shell, "load 55");
+
+        let (_, code, out, _) = run(&mut shell, "events 2");
+        assert_eq!(code, 0);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("TrialStarted"));
+        assert!(lines[1].contains("LoadRecorded { sample: 55 }"));
+
+        let (_, code, out, _) = run(&mut shell, "events --kind load");
+        assert_eq!(code, 0);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines.iter().all(|l| l.contains("LoadRecorded")));
+
+        let (_, code, out, _) = run(&mut shell, "events -k load 2");
+        assert_eq!(code, 0);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("sample: 35"));
+        assert!(lines[1].contains("sample: 55"));
+
+        let (_, code, out, _) = run(&mut shell, "events --kind=tick 1");
+        assert_eq!(code, 0);
+        assert_eq!(out.lines().count(), 1);
+        assert!(out.contains("Tick"));
+
+        let (_, code, out, _) = run(&mut shell, "events rollback");
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "(no matching events)");
+
+        let (_, code, out, _) = run(&mut shell, "ls /events");
+        assert_eq!(code, 0);
+        assert!(out.contains("count=7"));
+        assert!(out.contains("capacity=256"));
+        assert!(out.contains("dropped=0"));
+
+        let (_, code, out, _) = run(&mut shell, "stat /events");
+        assert_eq!(code, 0);
+        assert!(out.contains("count=7"));
+        assert!(out.contains("dropped=0"));
+
+        // Error cases
+        let (_, code, _, err) = run(&mut shell, "events --kind");
+        assert_eq!(code, 2);
+        assert!(err.contains("requires a kind value"));
+
+        let (_, code, _, err) = run(&mut shell, "events --kind bogus");
+        assert_eq!(code, 2);
+        assert!(err.contains("unknown kind"));
+
+        let (_, code, _, err) = run(&mut shell, "events drain --kind load");
+        assert_eq!(code, 2);
+        assert!(err.contains("cannot be combined"));
+
+        let (_, code, _, err) = run(&mut shell, "events unknown_flag");
+        assert_eq!(code, 2);
+        assert!(err.contains("usage: events"));
+    }
+
+    #[test]
+    fn proc_sampling_handles_boundaries_and_invalid_inputs() {
+        let dir = unique_temp_dir("kron-proc-edge");
+        let mut shell = ShellState::with_proc_root(&dir);
+
+        // Missing files fail cleanly
+        let (_, code, _, err) = run(&mut shell, "sample-load");
+        assert_eq!(code, 1);
+        assert!(err.contains("sample-load error"));
+
+        let (_, code, _, err) = run(&mut shell, "sample-mem");
+        assert_eq!(code, 1);
+        assert!(err.contains("sample-mem error"));
+
+        // Boundary 0% and 100% memory usage + clamping when MemAvailable > MemTotal
+        std::fs::write(
+            dir.join("meminfo"),
+            "MemTotal: 1000 kB\nMemAvailable: 1000 kB\n",
+        )
+        .expect("write meminfo 0%");
+        let (_, code, out, _) = run(&mut shell, "sample-mem");
+        assert_eq!(code, 0);
+        assert!(out.contains("load_sample=0%"));
+        assert_eq!(shell.node.current_load(), Some(0));
+
+        std::fs::write(
+            dir.join("meminfo"),
+            "MemTotal: 1000 kB\nMemAvailable: 0 kB\n",
+        )
+        .expect("write meminfo 100%");
+        let (_, code, out, _) = run(&mut shell, "sample-mem");
+        assert_eq!(code, 0);
+        assert!(out.contains("load_sample=100%"));
+        assert_eq!(shell.node.current_load(), Some(100));
+
+        std::fs::write(
+            dir.join("meminfo"),
+            "MemTotal: 1000 kB\nMemAvailable: 1500 kB\n",
+        )
+        .expect("write meminfo clamped");
+        let (_, code, out, _) = run(&mut shell, "sample-mem");
+        assert_eq!(code, 0);
+        assert!(out.contains("load_sample=0%"));
+
+        // Zero MemTotal / missing value / missing field
+        std::fs::write(dir.join("meminfo"), "MemTotal: 0 kB\nMemAvailable: 0 kB\n")
+            .expect("write zero MemTotal");
+        let (_, code, _, err) = run(&mut shell, "sample-mem");
+        assert_eq!(code, 1);
+        assert!(err.contains("MemTotal is zero"));
+
+        std::fs::write(dir.join("meminfo"), "MemTotal:\nMemAvailable: 10 kB\n")
+            .expect("write missing value");
+        let (_, code, _, err) = run(&mut shell, "sample-mem");
+        assert_eq!(code, 1);
+        assert!(err.contains("missing value for MemTotal"));
+
+        std::fs::write(dir.join("meminfo"), "MemTotal: 1000 kB\n")
+            .expect("write missing MemAvailable");
+        let (_, code, _, err) = run(&mut shell, "sample-mem");
+        assert_eq!(code, 1);
+        assert!(err.contains("MemAvailable not found"));
+
+        // Loadavg boundary: 0.00, huge value clamped to u32::MAX, negative, NaN, empty
+        std::fs::write(dir.join("loadavg"), "0.00 0.00 0.00 1/1 1\n").expect("write zero load");
+        let (_, code, out, _) = run(&mut shell, "sample-load");
+        assert_eq!(code, 0);
+        assert!(out.contains("load_sample=0"));
+
+        std::fs::write(dir.join("loadavg"), "99999999999.0 0.00 0.00 1/1 1\n")
+            .expect("write huge load");
+        let (_, code, _, _) = run(&mut shell, "sample-load");
+        assert_eq!(code, 0);
+        assert_eq!(shell.node.current_load(), Some(u32::MAX));
+
+        for bad in ["-0.5 0.0 0.0", "NaN 0.0 0.0", "", "abc 0.0 0.0"] {
+            std::fs::write(dir.join("loadavg"), bad).expect("write bad load");
+            let (_, code, _, err) = run(&mut shell, "sample-load");
+            assert_eq!(code, 1, "expected error for '{bad}'");
+            assert!(err.contains("sample-load error"));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

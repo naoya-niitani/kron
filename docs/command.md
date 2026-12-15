@@ -82,7 +82,7 @@
 | `trial` | `trial [mode]` | 試行世代（`Trial`）を開始します（`mode` 省略時は `"default-trial"`）。すでに `Trial` 中の場合はエラーを返します。 |
 | `commit` | `commit` | 進行中の `Trial` を確定し、`committed_generation` を進めて `Stable` に戻します。 |
 | `rollback` | `rollback` | 進行中の `Trial` を破棄し、世代連動データを直前確定値へ戻し、代謝データをフラッシュし、単調増加カウンタを前進させて `Stable` に戻します。 |
-| `events` | `events [drain]` | `kron_core` に記録されたイベント履歴をシーケンス番号（`seq`）付きで表示します。`drain` 指定時は取得と同時にバッファを空にします。 |
+| `events` | `events [drain \| [n] [--kind <kind>]]` | `kron_core` に記録されたイベント履歴をシーケンス番号（`seq`）付きで表示します。件数指定（直近 `n` 件）、種別フィルタ（`tick` / `health` / `load` / `trial` / `commit` / `rollback`）、または `drain`（全件取得してバッファを空にする）に対応します。 |
 
 ## 4. 対話シェル（REPL）ショートカット・操作仕様
 
