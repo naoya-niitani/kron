@@ -1,10 +1,18 @@
-use kron_core::{EventKindFilter, NodeCore};
+use kron_core::{AutonomyAction, AutonomyPolicy, EventKindFilter, NodeCore, PeerState};
 use std::collections::BTreeMap;
 use std::env;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 
-const TOP_LEVEL_DIRS: [&str; 6] = ["state", "generations", "layers", "events", "proc", "tmp"];
+const TOP_LEVEL_DIRS: [&str; 7] = [
+    "state",
+    "generations",
+    "layers",
+    "events",
+    "proc",
+    "peers",
+    "tmp",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CommandError {
@@ -91,12 +99,21 @@ impl ShellState {
     fn is_dir(&self, path: &str) -> bool {
         matches!(
             path,
-            "/" | "/state" | "/generations" | "/layers" | "/events" | "/proc" | "/tmp"
+            "/" | "/state" | "/generations" | "/layers" | "/events" | "/proc" | "/peers" | "/tmp"
         )
     }
 
     fn tmp_entry_name(path: &str) -> Option<&str> {
         let rest = path.strip_prefix("/tmp/")?;
+        if rest.is_empty() || rest.contains('/') {
+            None
+        } else {
+            Some(rest)
+        }
+    }
+
+    fn peer_entry_name(path: &str) -> Option<&str> {
+        let rest = path.strip_prefix("/peers/")?;
         if rest.is_empty() || rest.contains('/') {
             None
         } else {
@@ -110,6 +127,7 @@ impl ShellState {
             normalized,
             "/state/node_id"
                 | "/state/healthy"
+                | "/state/autonomy"
                 | "/state/monotonic_counter"
                 | "/generations/phase"
                 | "/generations/committed_generation"
@@ -126,6 +144,7 @@ impl ShellState {
             return true;
         }
         Self::tmp_entry_name(normalized).is_some_and(|name| self.tmp.contains_key(name))
+            || Self::peer_entry_name(normalized).is_some_and(|id| self.node.peer(id).is_some())
     }
 
     fn path_exists(&self, path: &str) -> bool {
@@ -141,6 +160,7 @@ impl ShellState {
             "/state" => vec![
                 ("node_id".to_string(), false),
                 ("healthy".to_string(), false),
+                ("autonomy".to_string(), false),
                 ("monotonic_counter".to_string(), false),
             ],
             "/generations" => vec![
@@ -162,6 +182,12 @@ impl ShellState {
                 ("loadavg".to_string(), false),
                 ("meminfo".to_string(), false),
             ],
+            "/peers" => self
+                .node
+                .peers()
+                .into_iter()
+                .map(|p| (p.peer_id, false))
+                .collect(),
             "/tmp" => self.tmp.keys().map(|k| (k.clone(), false)).collect(),
             _ => return None,
         };
@@ -194,17 +220,40 @@ impl ShellState {
             .unwrap_or_else(|| "(none)".to_string())
     }
 
+    fn format_peer_summary(peer: &PeerState, current_seq: u64, stale_window: u64) -> String {
+        let load = peer
+            .load_sample
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "none".to_string());
+        format!(
+            "{} healthy={} gen={} load={} last_seq={} stale={}",
+            peer.peer_id,
+            peer.healthy,
+            peer.committed_generation,
+            load,
+            peer.last_seen_seq,
+            peer.is_stale(current_seq, stale_window)
+        )
+    }
+
     fn cmd_ls(&self, target: Option<&str>) -> Result<String, CommandError> {
         let path = self.resolve_path(target);
         let st = self.node.status();
         let load = self.load_display();
+        let policy = AutonomyPolicy::default();
 
         match path.as_str() {
-            "/" => Ok("state/  generations/  layers/  events/  proc/  tmp/".to_string()),
-            "/state" => Ok(format!(
-                "node_id={}\nhealthy={}\nmonotonic_counter={}",
-                st.node_id, st.healthy, st.monotonic_counter
-            )),
+            "/" => Ok("state/  generations/  layers/  events/  proc/  peers/  tmp/".to_string()),
+            "/state" => {
+                let decision = self.node.evaluate_autonomy(policy);
+                Ok(format!(
+                    "node_id={}\nhealthy={}\nautonomy={}\nmonotonic_counter={}",
+                    st.node_id,
+                    st.healthy,
+                    decision.action.label(),
+                    st.monotonic_counter
+                ))
+            }
             "/generations" => Ok(format!(
                 "phase={:?}\ncommitted_generation={}\ntrial_mode={}",
                 st.phase,
@@ -224,6 +273,24 @@ impl ShellState {
                 self.node.event_count()
             )),
             "/proc" => Ok("loadavg\nmeminfo".to_string()),
+            "/peers" => {
+                let peers = self.node.peers();
+                if peers.is_empty() {
+                    Ok("(no peers registered)".to_string())
+                } else {
+                    Ok(peers
+                        .iter()
+                        .map(|p| {
+                            Self::format_peer_summary(
+                                p,
+                                st.monotonic_counter,
+                                policy.peer_stale_window,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"))
+                }
+            }
             "/tmp" => {
                 if self.tmp.is_empty() {
                     Ok("(empty)".to_string())
@@ -258,6 +325,10 @@ impl ShellState {
         match key {
             "/state/node_id" => Ok(st.node_id),
             "/state/healthy" => Ok(st.healthy.to_string()),
+            "/state/autonomy" => {
+                let d = self.node.evaluate_autonomy(AutonomyPolicy::default());
+                Ok(format!("action={:?}\nreason={}", d.action, d.reason))
+            }
             "/state/monotonic_counter" => Ok(st.monotonic_counter.to_string()),
             "/generations/phase" => Ok(format!("{:?}", st.phase)),
             "/generations/committed_generation" => Ok(st.committed_generation.to_string()),
@@ -287,6 +358,24 @@ impl ShellState {
                 {
                     return Ok(content.clone());
                 }
+                if let Some(id) = Self::peer_entry_name(key)
+                    && let Some(peer) = self.node.peer(id)
+                {
+                    let load = peer
+                        .load_sample
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "none".to_string());
+                    let staleness = peer.staleness(st.monotonic_counter);
+                    return Ok(format!(
+                        "peer_id={}\nhealthy={}\ncommitted_generation={}\nload_sample={}\nlast_seen_seq={}\nstaleness={}",
+                        peer.peer_id,
+                        peer.healthy,
+                        peer.committed_generation,
+                        load,
+                        peer.last_seen_seq,
+                        staleness
+                    ));
+                }
                 Err(CommandError::new(
                     1,
                     format!("cat: {raw}: No such entry in kron"),
@@ -311,6 +400,10 @@ impl ShellState {
             }
             "/state/healthy" => {
                 "path=/state/healthy kind=entry dir=/state layer=node_state writable=true rollback=preserved"
+                    .to_string()
+            }
+            "/state/autonomy" => {
+                "path=/state/autonomy kind=entry dir=/state layer=autonomy writable=false rollback=evaluated_on_demand"
                     .to_string()
             }
             "/state/monotonic_counter" => {
@@ -365,6 +458,15 @@ impl ShellState {
             "/proc/loadavg" | "/proc/meminfo" => format!(
                 "path={path} kind=entry dir=/proc layer=linux_proc writable=false rollback=external_source"
             ),
+            "/peers" => {
+                let policy = AutonomyPolicy::default();
+                let stale = self.node.stale_peers(policy.peer_stale_window).len();
+                format!(
+                    "path=/peers kind=directory domain=peer_cluster count={} stale={} writable=false rollback=external_observation",
+                    self.node.peer_count(),
+                    stale
+                )
+            }
             "/tmp" => format!(
                 "path=/tmp kind=directory domain=scratch_tmp entries={} writable=true rollback=session_volatile",
                 self.tmp.len()
@@ -376,6 +478,16 @@ impl ShellState {
                     format!(
                         "path={path} kind=entry dir=/tmp layer=scratch_tmp writable=true removable=true bytes={} rollback=session_volatile",
                         content.len()
+                    )
+                } else if let Some(id) = Self::peer_entry_name(path)
+                    && let Some(peer) = self.node.peer(id)
+                {
+                    let policy = AutonomyPolicy::default();
+                    let seq = self.node.status().monotonic_counter;
+                    format!(
+                        "path={path} kind=entry dir=/peers layer=peer_observation writable=false last_seen_seq={} stale={} rollback=external_observation",
+                        peer.last_seen_seq,
+                        peer.is_stale(seq, policy.peer_stale_window)
                     )
                 } else {
                     return Err(CommandError::new(
@@ -884,6 +996,22 @@ impl ShellState {
                 let query = parse_events_args(args)?;
                 let _ = self.write_events(query, out);
             }
+            "peers" => {
+                let text = self.cmd_peers(args)?;
+                let _ = writeln!(out, "{text}");
+            }
+            "peer-update" => {
+                let text = self.cmd_peer_update(args)?;
+                let _ = writeln!(out, "{text}");
+            }
+            "peer-remove" => {
+                let text = self.cmd_peer_remove(args)?;
+                let _ = writeln!(out, "{text}");
+            }
+            "autonomy" => {
+                let text = self.cmd_autonomy(args)?;
+                let _ = writeln!(out, "{text}");
+            }
             other => {
                 return Err(CommandError::new(
                     2,
@@ -892,6 +1020,218 @@ impl ShellState {
             }
         }
         Ok(CommandAction::Continue)
+    }
+
+    fn cmd_peers(&self, args: &[&str]) -> Result<String, CommandError> {
+        let default_window = AutonomyPolicy::default().peer_stale_window;
+        let current_seq = self.node.status().monotonic_counter;
+
+        match args {
+            [] => {
+                let peers = self.node.peers();
+                if peers.is_empty() {
+                    return Ok("(no peers registered)".to_string());
+                }
+                Ok(peers
+                    .iter()
+                    .map(|p| Self::format_peer_summary(p, current_seq, default_window))
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            ["stale"] => self.format_stale_peers(current_seq, default_window),
+            ["stale", raw_win] => {
+                let window = raw_win.parse::<u64>().map_err(|_| {
+                    CommandError::new(
+                        2,
+                        format!("usage: peers [stale [window]] (invalid window '{raw_win}')"),
+                    )
+                })?;
+                self.format_stale_peers(current_seq, window)
+            }
+            _ => Err(CommandError::new(2, "usage: peers [stale [window]]")),
+        }
+    }
+
+    fn format_stale_peers(&self, current_seq: u64, window: u64) -> Result<String, CommandError> {
+        if self.node.peer_count() == 0 {
+            return Ok("(no peers registered)".to_string());
+        }
+        let stale = self.node.stale_peers(window);
+        if stale.is_empty() {
+            return Ok(format!("(no stale peers for window={window})"));
+        }
+        Ok(stale
+            .iter()
+            .map(|p| Self::format_peer_summary(p, current_seq, window))
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
+    fn cmd_peer_update(&mut self, args: &[&str]) -> Result<String, CommandError> {
+        if args.len() < 2 || args.len() > 4 {
+            return Err(CommandError::new(
+                2,
+                "usage: peer-update <peer_id> <true|false> [gen] [load|none]",
+            ));
+        }
+
+        let peer_id = args[0];
+        let healthy = match args[1] {
+            "true" => true,
+            "false" => false,
+            other => {
+                return Err(CommandError::new(
+                    2,
+                    format!("peer-update: healthy must be 'true' or 'false' (got '{other}')"),
+                ));
+            }
+        };
+
+        let generation = match args.get(2).copied() {
+            None => 0,
+            Some(raw) => raw
+                .parse::<u64>()
+                .map_err(|_| CommandError::new(2, format!("peer-update: invalid gen '{raw}'")))?,
+        };
+
+        let load_sample = match args.get(3).copied() {
+            None | Some("none") => None,
+            Some(raw) => Some(raw.parse::<u32>().map_err(|_| {
+                CommandError::new(
+                    2,
+                    format!("peer-update: load must be <u32> or 'none' (got '{raw}')"),
+                )
+            })?),
+        };
+
+        let updated = self
+            .node
+            .observe_peer(peer_id, healthy, generation, load_sample)
+            .map_err(|err| CommandError::new(1, format!("peer-update error: {err}")))?;
+
+        Ok(Self::format_peer_summary(
+            &updated,
+            self.node.status().monotonic_counter,
+            AutonomyPolicy::default().peer_stale_window,
+        ))
+    }
+
+    fn cmd_peer_remove(&mut self, args: &[&str]) -> Result<String, CommandError> {
+        let [peer_id] = args else {
+            return Err(CommandError::new(2, "usage: peer-remove <peer_id>"));
+        };
+        if self.node.remove_peer(peer_id).is_some() {
+            Ok(format!("removed peer {peer_id}"))
+        } else {
+            Err(CommandError::new(
+                1,
+                format!("peer-remove: unknown peer '{peer_id}'"),
+            ))
+        }
+    }
+
+    fn cmd_autonomy(&mut self, args: &[&str]) -> Result<String, CommandError> {
+        let mut step = false;
+        let mut mode_set = false;
+        let mut policy = AutonomyPolicy::default();
+        let mut i = 0;
+
+        while i < args.len() {
+            match args[i] {
+                "eval" if !mode_set => {
+                    step = false;
+                    mode_set = true;
+                }
+                "step" if !mode_set => {
+                    step = true;
+                    mode_set = true;
+                }
+                "--overload" => {
+                    i += 1;
+                    let Some(&raw) = args.get(i) else {
+                        return Err(CommandError::new(
+                            2,
+                            "autonomy: '--overload' requires a <u32> value",
+                        ));
+                    };
+                    policy.overload_threshold = raw.parse::<u32>().map_err(|_| {
+                        CommandError::new(2, format!("autonomy: invalid overload '{raw}'"))
+                    })?;
+                }
+                "--stale-window" => {
+                    i += 1;
+                    let Some(&raw) = args.get(i) else {
+                        return Err(CommandError::new(
+                            2,
+                            "autonomy: '--stale-window' requires a <u64> value",
+                        ));
+                    };
+                    policy.peer_stale_window = raw.parse::<u64>().map_err(|_| {
+                        CommandError::new(2, format!("autonomy: invalid stale-window '{raw}'"))
+                    })?;
+                }
+                "--offload" => {
+                    i += 1;
+                    let Some(&raw) = args.get(i) else {
+                        return Err(CommandError::new(
+                            2,
+                            "autonomy: '--offload' requires a <u32> value",
+                        ));
+                    };
+                    policy.offload_load_threshold = raw.parse::<u32>().map_err(|_| {
+                        CommandError::new(2, format!("autonomy: invalid offload '{raw}'"))
+                    })?;
+                }
+                other => {
+                    return Err(CommandError::new(
+                        2,
+                        format!(
+                            "usage: autonomy [eval|step] [--overload <u32>] [--stale-window <u64>] [--offload <u32>] (unexpected '{other}')"
+                        ),
+                    ));
+                }
+            }
+            i += 1;
+        }
+
+        let decision = if step {
+            self.node
+                .step_autonomy(policy)
+                .map_err(|err| CommandError::new(1, format!("autonomy step error: {err}")))?
+        } else {
+            self.node.evaluate_autonomy(policy)
+        };
+
+        let action_desc = match &decision.action {
+            AutonomyAction::BeginTrial { mode } => format!("BeginTrial({mode})"),
+            other => format!("{other:?}"),
+        };
+        let load = decision
+            .local_load
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "none".to_string());
+
+        let mut summary = format!(
+            "action={action_desc} reason=\"{}\" phase={:?} healthy={} load={} peers={} (healthy={}, stale={}) seq={}",
+            decision.reason,
+            decision.phase,
+            decision.healthy,
+            load,
+            decision.peer_count,
+            decision.healthy_peer_count,
+            decision.stale_peer_count,
+            decision.seq
+        );
+
+        if step {
+            let st = self.node.status();
+            summary.push_str(&format!(
+                "\nstate: phase={:?} gen={} profile={} counter={}",
+                st.phase, st.committed_generation, st.profile, st.monotonic_counter
+            ));
+        }
+
+        Ok(summary)
     }
 }
 
@@ -907,7 +1247,7 @@ fn parse_event_kind_arg(raw: &str) -> Result<EventKindFilter, CommandError> {
         CommandError::new(
             2,
             format!(
-                "events: unknown kind '{raw}' (valid: tick, health, load, trial, commit, rollback)"
+                "events: unknown kind '{raw}' (valid: tick, health, load, trial, commit, rollback, peer, autonomy)"
             ),
         )
     })
@@ -966,7 +1306,7 @@ fn parse_events_args(args: &[&str]) -> Result<EventsQuery, CommandError> {
             return Err(CommandError::new(
                 2,
                 format!(
-                    "usage: events [drain | [n] [--kind <tick|health|load|trial|commit|rollback>]] (unexpected '{arg}')"
+                    "usage: events [drain | [n] [--kind <tick|health|load|trial|commit|rollback|peer|autonomy>]] (unexpected '{arg}')"
                 ),
             ));
         }
@@ -988,6 +1328,7 @@ fn help_text() -> &'static str {
         "navigation: pwd, ls [path], cd [path], cat <target>, stat [path], tree [path], find [path]\n",
         "files/util: touch <target>, write <target> <value...>, rm <target>, reset [target], echo <text...>, clear, history, help, exit|quit\n",
         "node/gen  : status, tick [n], health [true|false], load <u32>, sample-load, sample-mem, trial [mode], commit, rollback, events [drain | [n] [--kind <kind>]]\n",
+        "cluster   : peers [stale [window]], peer-update <id> <true|false> [gen] [load|none], peer-remove <id>, autonomy [eval|step] [--overload <u32>] [--stale-window <u64>] [--offload <u32>]\n",
         "keys (TTY): Up/Down history, Left/Right/Home/End/Backspace/Delete edit, Ctrl+C cancel, Ctrl+D eof, Ctrl+L clear"
     )
 }
@@ -2086,5 +2427,94 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn peers_vfs_and_autonomy_commands_work_end_to_end() {
+        let mut shell = ShellState::new();
+
+        // Empty peers
+        let (_, code, out, _) = run(&mut shell, "peers");
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "(no peers registered)");
+
+        // Register peers
+        let (_, code, out, _) = run(&mut shell, "peer-update peer-a true 1 20");
+        assert_eq!(code, 0);
+        assert!(out.contains("peer-a healthy=true gen=1 load=20"));
+
+        let (_, code, out, _) = run(&mut shell, "ls /peers");
+        assert_eq!(code, 0);
+        assert!(out.contains("peer-a"));
+
+        let (_, code, _, _) = run(&mut shell, "cd /peers");
+        assert_eq!(code, 0);
+        let (_, code, out, _) = run(&mut shell, "cat peer-a");
+        assert_eq!(code, 0);
+        assert!(out.contains("committed_generation=1"));
+        assert!(out.contains("load_sample=20"));
+
+        let (_, code, out, _) = run(&mut shell, "stat /peers/peer-a");
+        assert_eq!(code, 0);
+        assert!(out.contains("layer=peer_observation"));
+
+        let (_, code, out, _) = run(&mut shell, "cat /state/autonomy");
+        assert_eq!(code, 0);
+        assert!(out.contains("action=Maintain"));
+
+        // Local overload -> autonomy eval recommends offload trial, step executes it
+        run(&mut shell, "load 92");
+        let (_, code, out, _) = run(&mut shell, "autonomy");
+        assert_eq!(code, 0);
+        assert!(out.contains("action=BeginTrial(offload-peer-a)"));
+
+        let (_, code, out, _) = run(&mut shell, "autonomy step");
+        assert_eq!(code, 0);
+        assert!(out.contains("phase=Trial"));
+        assert!(out.contains("profile=profile-offload-peer-a"));
+
+        // Load stabilizes -> autonomy step commits trial
+        run(&mut shell, "load 25");
+        let (_, code, out, _) = run(&mut shell, "autonomy step");
+        assert_eq!(code, 0);
+        assert!(out.contains("action=CommitTrial"));
+        assert!(out.contains("phase=Stable gen=1"));
+
+        // Stale peer check using window 0 after tick
+        run(&mut shell, "tick 2");
+        let (_, code, out, _) = run(&mut shell, "peers stale 0");
+        assert_eq!(code, 0);
+        assert!(out.contains("peer-a"));
+        assert!(out.contains("stale=true"));
+
+        // Event filter for peer & autonomy events
+        let (_, code, out, _) = run(&mut shell, "events --kind autonomy");
+        assert_eq!(code, 0);
+        assert_eq!(out.lines().count(), 2);
+
+        // Remove peer
+        let (_, code, out, _) = run(&mut shell, "peer-remove peer-a");
+        assert_eq!(code, 0);
+        assert!(out.contains("removed peer peer-a"));
+
+        // Error cases
+        for (cmd, expected_code) in [
+            ("peer-update", 2),
+            ("peer-update peer-a maybe", 2),
+            ("peer-update peer-a true bad_gen", 2),
+            ("peer-update peer-a true 1 bad_load", 2),
+            ("peer-update kron-node true", 1),
+            ("peer-remove missing", 1),
+            ("peers stale nope", 2),
+            ("autonomy bogus", 2),
+            ("autonomy --overload bad", 2),
+        ] {
+            let (_, code, _, err) = run(&mut shell, cmd);
+            assert_eq!(
+                code, expected_code,
+                "unexpected exit code for '{cmd}': {err}"
+            );
+            assert!(!err.is_empty());
+        }
     }
 }

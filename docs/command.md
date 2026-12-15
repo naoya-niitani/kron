@@ -16,11 +16,12 @@
 
 ```text
 /
-├── state/          # ノードの基本状態（node_id, healthy, monotonic_counter）
+├── state/          # ノードの基本状態（node_id, healthy, autonomy, monotonic_counter）
 ├── generations/    # 世代遷移状態（phase, committed_generation, trial_mode）
 ├── layers/         # 3層データ境界（profile, load_sample, secret_fingerprint）
 ├── events/         # kron_core に記録されたイベント列・最新イベント参照
 ├── proc/           # Linux カーネル観測ソース（loadavg, meminfo）
+├── peers/          # 分散ピアノードの観測状態（<peer_id>）
 └── tmp/            # 対話シェル・検証用の一時メモ・スクラッチ領域
 ```
 
@@ -28,12 +29,13 @@
 
 | パス | 種別 | 概要 | 主なエントリ（概念） |
 | --- | --- | --- | --- |
-| `/` | ルートディレクトリ | 全サブツリー（`state`、`generations`、`layers`、`events`、`proc`、`tmp`）の起点 | `state/`, `generations/`, `layers/`, `events/`, `proc/`, `tmp/` |
-| `/state` | 状態ディレクトリ | ノードの健全性と単調増加カウンタを表す状態群 | `node_id`, `healthy`, `monotonic_counter` |
+| `/` | ルートディレクトリ | 全サブツリー（`state`、`generations`、`layers`、`events`、`proc`、`peers`、`tmp`）の起点 | `state/`, `generations/`, `layers/`, `events/`, `proc/`, `peers/`, `tmp/` |
+| `/state` | 状態ディレクトリ | ノードの健全性・自律判断・単調増加カウンタを表す状態群 | `node_id`, `healthy`, `autonomy`, `monotonic_counter` |
 | `/generations` | 世代ディレクトリ | 世代フェーズと確定／試行世代の状態 | `phase`, `committed_generation`, `trial_mode` |
 | `/layers` | レイヤディレクトリ | 3層データ境界の値と性質を表すエントリ群 | `profile`（世代連動）, `load_sample`（代謝）, `secret_fingerprint`（不可逆/秘匿） |
 | `/events` | イベントディレクトリ | `kron_core` が記録した状態変化イベント列 | `latest`, `count`, `list` |
 | `/proc` | 観測ソースディレクトリ | Linux `/proc` 経由で取得する外部観測値 | `loadavg`, `meminfo` |
+| `/peers` | ピアディレクトリ | 観測されたピアノードの状態群 | 各ピアのエントリ（`<peer_id>`） |
 | `/tmp` | 一時領域ディレクトリ | セッション内・試行検証向けのスクラッチ項目 | 任意の一時エントリ（`touch` / `write` / `rm` で操作） |
 
 ### パス解決ルール
@@ -82,7 +84,11 @@
 | `trial` | `trial [mode]` | 試行世代（`Trial`）を開始します（`mode` 省略時は `"default-trial"`）。すでに `Trial` 中の場合はエラーを返します。 |
 | `commit` | `commit` | 進行中の `Trial` を確定し、`committed_generation` を進めて `Stable` に戻します。 |
 | `rollback` | `rollback` | 進行中の `Trial` を破棄し、世代連動データを直前確定値へ戻し、代謝データをフラッシュし、単調増加カウンタを前進させて `Stable` に戻します。 |
-| `events` | `events [drain \| [n] [--kind <kind>]]` | `kron_core` に記録されたイベント履歴をシーケンス番号（`seq`）付きで表示します。件数指定（直近 `n` 件）、種別フィルタ（`tick` / `health` / `load` / `trial` / `commit` / `rollback`）、または `drain`（全件取得してバッファを空にする）に対応します。 |
+| `events` | `events [drain \| [n] [--kind <kind>]]` | `kron_core` に記録されたイベント履歴をシーケンス番号（`seq`）付きで表示します。件数指定（直近 `n` 件）、種別フィルタ（`tick` / `health` / `load` / `trial` / `commit` / `rollback` / `peer` / `autonomy`）、または `drain`（全件取得してバッファを空にする）に対応します。 |
+| `peers` | `peers [stale [window]]` | 登録されたピアノードの一覧（`stale` 指定時は古い観測のみ）を表示します。 |
+| `peer-update` | `peer-update <id> <true\|false> [gen] [load\|none]` | ピアノードの健全性・確定世代・負荷サンプルを登録・更新します。 |
+| `peer-remove` | `peer-remove <id>` | 指定したピアノードの観測エントリを削除します。 |
+| `autonomy` | `autonomy [eval\|step] [--overload <u32>] [--stale-window <u64>] [--offload <u32>]` | 自ノードおよびピアの状態から自律判断を評価（`eval`）または遷移実行（`step`）します。 |
 
 ## 4. 対話シェル（REPL）ショートカット・操作仕様
 

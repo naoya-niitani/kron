@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 const DEFAULT_EVENT_CAPACITY: usize = 256;
 
@@ -44,6 +44,19 @@ pub enum CoreEventKind {
         committed_generation: u64,
         profile: String,
     },
+    PeerObserved {
+        peer_id: String,
+        healthy: bool,
+        committed_generation: u64,
+        load_sample: Option<u32>,
+    },
+    PeerRemoved {
+        peer_id: String,
+    },
+    AutonomyEvaluated {
+        action: String,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,6 +67,9 @@ pub enum EventKindFilter {
     TrialStarted,
     TrialCommitted,
     TrialRolledBack,
+    PeerObserved,
+    PeerRemoved,
+    AutonomyEvaluated,
 }
 
 impl EventKindFilter {
@@ -73,6 +89,13 @@ impl EventKindFilter {
             "rollback" | "trialrolledback" | "trial_rolled_back" | "trial-rolled-back" => {
                 Some(Self::TrialRolledBack)
             }
+            "peer" | "peers" | "peerobserved" | "peer_observed" | "peer-observed" => {
+                Some(Self::PeerObserved)
+            }
+            "peer_removed" | "peer-removed" | "peerremoved" => Some(Self::PeerRemoved),
+            "autonomy" | "autonomyevaluated" | "autonomy_evaluated" | "autonomy-evaluated" => {
+                Some(Self::AutonomyEvaluated)
+            }
             _ => None,
         }
     }
@@ -85,6 +108,9 @@ impl EventKindFilter {
             Self::TrialStarted => "trial_started",
             Self::TrialCommitted => "trial_committed",
             Self::TrialRolledBack => "trial_rolled_back",
+            Self::PeerObserved => "peer_observed",
+            Self::PeerRemoved => "peer_removed",
+            Self::AutonomyEvaluated => "autonomy_evaluated",
         }
     }
 }
@@ -98,12 +124,85 @@ impl CoreEventKind {
             Self::TrialStarted { .. } => EventKindFilter::TrialStarted,
             Self::TrialCommitted { .. } => EventKindFilter::TrialCommitted,
             Self::TrialRolledBack { .. } => EventKindFilter::TrialRolledBack,
+            Self::PeerObserved { .. } => EventKindFilter::PeerObserved,
+            Self::PeerRemoved { .. } => EventKindFilter::PeerRemoved,
+            Self::AutonomyEvaluated { .. } => EventKindFilter::AutonomyEvaluated,
         }
     }
 
     pub fn kind_name(&self) -> &'static str {
         self.filter_tag().as_str()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerState {
+    pub peer_id: String,
+    pub healthy: bool,
+    pub committed_generation: u64,
+    pub load_sample: Option<u32>,
+    pub last_seen_seq: u64,
+}
+
+impl PeerState {
+    pub fn staleness(&self, current_seq: u64) -> u64 {
+        current_seq.saturating_sub(self.last_seen_seq)
+    }
+
+    pub fn is_stale(&self, current_seq: u64, max_staleness: u64) -> bool {
+        self.staleness(current_seq) > max_staleness
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutonomyPolicy {
+    pub overload_threshold: u32,
+    pub peer_stale_window: u64,
+    pub offload_load_threshold: u32,
+}
+
+impl Default for AutonomyPolicy {
+    fn default() -> Self {
+        Self {
+            overload_threshold: 85,
+            peer_stale_window: 5,
+            offload_load_threshold: 40,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutonomyAction {
+    Maintain,
+    BeginTrial { mode: String },
+    CommitTrial,
+    RollbackTrial,
+    AttentionRequired { reason: String },
+}
+
+impl AutonomyAction {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Maintain => "maintain",
+            Self::BeginTrial { .. } => "begin_trial",
+            Self::CommitTrial => "commit_trial",
+            Self::RollbackTrial => "rollback_trial",
+            Self::AttentionRequired { .. } => "attention_required",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutonomyDecision {
+    pub seq: u64,
+    pub phase: GenerationPhase,
+    pub healthy: bool,
+    pub local_load: Option<u32>,
+    pub peer_count: usize,
+    pub healthy_peer_count: usize,
+    pub stale_peer_count: usize,
+    pub action: AutonomyAction,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,6 +230,8 @@ pub struct NodeCore {
     events: VecDeque<EventRecord>,
     event_capacity: usize,
     dropped_events: u64,
+    // 分散ピア観測状態
+    peers: BTreeMap<String, PeerState>,
 }
 
 impl Default for NodeCore {
@@ -161,6 +262,7 @@ impl NodeCore {
             events: VecDeque::with_capacity(event_capacity),
             event_capacity,
             dropped_events: 0,
+            peers: BTreeMap::new(),
         }
     }
 
@@ -324,6 +426,219 @@ impl NodeCore {
 
     pub fn dropped_events(&self) -> u64 {
         self.dropped_events
+    }
+
+    pub fn observe_peer(
+        &mut self,
+        peer_id: impl Into<String>,
+        healthy: bool,
+        committed_generation: u64,
+        load_sample: Option<u32>,
+    ) -> Result<PeerState, &'static str> {
+        let id = peer_id.into();
+        if id.trim().is_empty() || id.contains('/') || id.chars().any(char::is_whitespace) {
+            return Err("invalid peer_id");
+        }
+        if id == self.node_id {
+            return Err("cannot register self as peer");
+        }
+        let state = PeerState {
+            peer_id: id.clone(),
+            healthy,
+            committed_generation,
+            load_sample,
+            last_seen_seq: self.monotonic_counter.value(),
+        };
+        self.peers.insert(id.clone(), state.clone());
+        self.record_event(CoreEventKind::PeerObserved {
+            peer_id: id,
+            healthy,
+            committed_generation,
+            load_sample,
+        });
+        Ok(state)
+    }
+
+    pub fn remove_peer(&mut self, peer_id: &str) -> Option<PeerState> {
+        let removed = self.peers.remove(peer_id)?;
+        self.record_event(CoreEventKind::PeerRemoved {
+            peer_id: removed.peer_id.clone(),
+        });
+        Some(removed)
+    }
+
+    pub fn peer(&self, peer_id: &str) -> Option<&PeerState> {
+        self.peers.get(peer_id)
+    }
+
+    pub fn peers(&self) -> Vec<PeerState> {
+        self.peers.values().cloned().collect()
+    }
+
+    pub fn peer_count(&self) -> usize {
+        self.peers.len()
+    }
+
+    pub fn is_peer_stale(&self, peer_id: &str, max_staleness: u64) -> Option<bool> {
+        let seq = self.monotonic_counter.value();
+        self.peers
+            .get(peer_id)
+            .map(|peer| peer.is_stale(seq, max_staleness))
+    }
+
+    pub fn stale_peers(&self, max_staleness: u64) -> Vec<PeerState> {
+        let seq = self.monotonic_counter.value();
+        self.peers
+            .values()
+            .filter(|peer| peer.is_stale(seq, max_staleness))
+            .cloned()
+            .collect()
+    }
+
+    pub fn evaluate_autonomy(&self, policy: AutonomyPolicy) -> AutonomyDecision {
+        let seq = self.monotonic_counter.value();
+        let local_load = self.current_load();
+        let peer_count = self.peers.len();
+
+        let mut healthy_peer_count = 0usize;
+        let mut stale_peer_count = 0usize;
+        let mut active_peer_count = 0usize;
+        let mut unhealthy_active_count = 0usize;
+        let mut spare_peer: Option<&PeerState> = None;
+
+        for peer in self.peers.values() {
+            if peer.is_stale(seq, policy.peer_stale_window) {
+                stale_peer_count += 1;
+                continue;
+            }
+            active_peer_count += 1;
+            if peer.healthy {
+                healthy_peer_count += 1;
+                if spare_peer.is_none()
+                    && peer
+                        .load_sample
+                        .is_some_and(|load| load <= policy.offload_load_threshold)
+                {
+                    spare_peer = Some(peer);
+                }
+            } else {
+                unhealthy_active_count += 1;
+            }
+        }
+
+        let (action, reason) = match self.phase {
+            GenerationPhase::Trial => {
+                if !self.healthy {
+                    (
+                        AutonomyAction::RollbackTrial,
+                        "node unhealthy during active trial".to_string(),
+                    )
+                } else if local_load.is_some_and(|load| load >= policy.overload_threshold) {
+                    (
+                        AutonomyAction::RollbackTrial,
+                        "local load exceeds overload threshold during trial".to_string(),
+                    )
+                } else if active_peer_count > 0 && unhealthy_active_count == active_peer_count {
+                    (
+                        AutonomyAction::RollbackTrial,
+                        "all active peers unhealthy during trial".to_string(),
+                    )
+                } else if local_load.is_some() {
+                    (
+                        AutonomyAction::CommitTrial,
+                        "trial healthy and within load threshold".to_string(),
+                    )
+                } else {
+                    (
+                        AutonomyAction::Maintain,
+                        "awaiting load observation during active trial".to_string(),
+                    )
+                }
+            }
+            GenerationPhase::Stable | GenerationPhase::Rollback => {
+                if !self.healthy {
+                    (
+                        AutonomyAction::AttentionRequired {
+                            reason: "local node is unhealthy".to_string(),
+                        },
+                        "local node is unhealthy".to_string(),
+                    )
+                } else if local_load.is_some_and(|load| load >= policy.overload_threshold) {
+                    if let Some(peer) = spare_peer {
+                        (
+                            AutonomyAction::BeginTrial {
+                                mode: format!("offload-{}", peer.peer_id),
+                            },
+                            format!(
+                                "local overload with healthy spare peer '{}' available",
+                                peer.peer_id
+                            ),
+                        )
+                    } else {
+                        (
+                            AutonomyAction::BeginTrial {
+                                mode: "overload-brake".to_string(),
+                            },
+                            "local load exceeds overload threshold; entering protective trial"
+                                .to_string(),
+                        )
+                    }
+                } else if unhealthy_active_count > 0 || stale_peer_count > 0 {
+                    let msg = format!(
+                        "{unhealthy_active_count} unhealthy and {stale_peer_count} stale peer(s)"
+                    );
+                    (
+                        AutonomyAction::AttentionRequired {
+                            reason: msg.clone(),
+                        },
+                        msg,
+                    )
+                } else {
+                    (
+                        AutonomyAction::Maintain,
+                        "node and peers nominal".to_string(),
+                    )
+                }
+            }
+        };
+
+        AutonomyDecision {
+            seq,
+            phase: self.phase,
+            healthy: self.healthy,
+            local_load,
+            peer_count,
+            healthy_peer_count,
+            stale_peer_count,
+            action,
+            reason,
+        }
+    }
+
+    pub fn step_autonomy(
+        &mut self,
+        policy: AutonomyPolicy,
+    ) -> Result<AutonomyDecision, &'static str> {
+        let decision = self.evaluate_autonomy(policy);
+        self.record_event(CoreEventKind::AutonomyEvaluated {
+            action: decision.action.label().to_string(),
+            reason: decision.reason.clone(),
+        });
+
+        match &decision.action {
+            AutonomyAction::Maintain | AutonomyAction::AttentionRequired { .. } => {}
+            AutonomyAction::BeginTrial { mode } => {
+                let _ = self.begin_trial(mode.clone())?;
+            }
+            AutonomyAction::CommitTrial => {
+                let _ = self.commit_trial()?;
+            }
+            AutonomyAction::RollbackTrial => {
+                let _ = self.rollback_trial()?;
+            }
+        }
+
+        Ok(decision)
     }
 }
 
@@ -741,5 +1056,155 @@ mod tests {
             Some(EventKindFilter::TrialCommitted)
         );
         assert_eq!(EventKindFilter::parse("unknown"), None);
+    }
+
+    #[test]
+    fn peer_registration_update_removal_and_staleness_detection() {
+        let mut core = NodeCore::new("kron-node");
+        assert!(core.observe_peer("", true, 0, None).is_err());
+        assert!(core.observe_peer("kron-node", true, 0, None).is_err());
+        assert!(core.observe_peer("bad/id", true, 0, None).is_err());
+
+        let p1 = core
+            .observe_peer("peer-alpha", true, 2, Some(20))
+            .expect("peer-alpha should register");
+        assert_eq!(p1.last_seen_seq, 0);
+        assert_eq!(core.peer_count(), 1);
+        assert_eq!(core.is_peer_stale("peer-alpha", 2), Some(false));
+        assert_eq!(core.is_peer_stale("missing", 2), None);
+
+        // Advance counter past stale window (window = 2 -> stale at seq 3)
+        core.advance();
+        core.advance();
+        assert_eq!(core.is_peer_stale("peer-alpha", 2), Some(false));
+        core.advance();
+        assert_eq!(core.is_peer_stale("peer-alpha", 2), Some(true));
+        assert_eq!(core.stale_peers(2).len(), 1);
+
+        // Re-observing refreshes last_seen_seq
+        let refreshed = core
+            .observe_peer("peer-alpha", true, 3, Some(15))
+            .expect("peer-alpha update");
+        assert_eq!(refreshed.last_seen_seq, 3);
+        assert_eq!(core.is_peer_stale("peer-alpha", 2), Some(false));
+
+        let removed = core.remove_peer("peer-alpha");
+        assert!(removed.is_some());
+        assert_eq!(core.peer_count(), 0);
+        assert!(
+            core.events_by_kind(EventKindFilter::PeerObserved).len() == 2
+                && core.events_by_kind(EventKindFilter::PeerRemoved).len() == 1
+        );
+    }
+
+    #[test]
+    fn autonomy_evaluates_and_steps_across_overload_trial_commit_and_rollback() {
+        let policy = AutonomyPolicy {
+            overload_threshold: 80,
+            peer_stale_window: 3,
+            offload_load_threshold: 35,
+        };
+        let mut core = NodeCore::new("kron-node");
+
+        // Nominal -> Maintain
+        let d0 = core.evaluate_autonomy(policy);
+        assert_eq!(d0.action, AutonomyAction::Maintain);
+
+        // Healthy spare peer + local overload -> BeginTrial(offload-peer-b)
+        core.observe_peer("peer-b", true, 1, Some(20))
+            .expect("register peer-b");
+        core.record_load(90);
+        let d1 = core.step_autonomy(policy).expect("step begin trial");
+        assert_eq!(
+            d1.action,
+            AutonomyAction::BeginTrial {
+                mode: "offload-peer-b".to_string()
+            }
+        );
+        assert_eq!(core.status().phase, GenerationPhase::Trial);
+        assert_eq!(core.status().profile, "profile-offload-peer-b");
+
+        // Load drops below overload threshold during trial -> CommitTrial
+        core.record_load(30);
+        let d2 = core.step_autonomy(policy).expect("step commit trial");
+        assert_eq!(d2.action, AutonomyAction::CommitTrial);
+        assert_eq!(core.status().phase, GenerationPhase::Stable);
+        assert_eq!(core.status().committed_generation, 1);
+
+        // Overload without spare peer -> BeginTrial(overload-brake), then sustained overload -> RollbackTrial
+        core.observe_peer("peer-b", true, 1, Some(70))
+            .expect("peer-b busy");
+        core.record_load(92);
+        let d3 = core.step_autonomy(policy).expect("step brake trial");
+        assert_eq!(
+            d3.action,
+            AutonomyAction::BeginTrial {
+                mode: "overload-brake".to_string()
+            }
+        );
+        assert_eq!(core.status().phase, GenerationPhase::Trial);
+
+        let before_counter = core.status().monotonic_counter;
+        let d4 = core.step_autonomy(policy).expect("step rollback trial");
+        assert_eq!(d4.action, AutonomyAction::RollbackTrial);
+        let st = core.status();
+        assert_eq!(st.phase, GenerationPhase::Stable);
+        assert_eq!(st.committed_generation, 1);
+        assert_eq!(st.profile, "profile-offload-peer-b");
+        assert_eq!(core.current_load(), None);
+        assert!(st.monotonic_counter > before_counter);
+
+        // Events seq remain monotonically non-decreasing
+        let evs = core.events();
+        assert!(evs.windows(2).all(|w| w[0].seq <= w[1].seq));
+        assert!(
+            core.events_by_kind(EventKindFilter::AutonomyEvaluated)
+                .len()
+                == 4
+        );
+    }
+
+    #[test]
+    fn autonomy_flags_attention_on_unhealthy_node_or_stale_unhealthy_peers() {
+        let policy = AutonomyPolicy {
+            overload_threshold: 80,
+            peer_stale_window: 2,
+            offload_load_threshold: 35,
+        };
+        let mut core = NodeCore::new("kron-node");
+
+        core.observe_peer("peer-x", false, 0, Some(50))
+            .expect("unhealthy peer");
+        let d_peer = core.evaluate_autonomy(policy);
+        assert!(matches!(
+            d_peer.action,
+            AutonomyAction::AttentionRequired { .. }
+        ));
+
+        core.observe_peer("peer-x", true, 0, Some(20))
+            .expect("recovered peer");
+        assert_eq!(
+            core.evaluate_autonomy(policy).action,
+            AutonomyAction::Maintain
+        );
+
+        // Stale peer triggers attention
+        core.advance();
+        core.advance();
+        core.advance();
+        let d_stale = core.evaluate_autonomy(policy);
+        assert_eq!(d_stale.stale_peer_count, 1);
+        assert!(matches!(
+            d_stale.action,
+            AutonomyAction::AttentionRequired { .. }
+        ));
+
+        // Unhealthy local node triggers attention in Stable and rollback in Trial
+        core.set_healthy(false);
+        let d_unhealthy = core.evaluate_autonomy(policy);
+        assert!(matches!(
+            d_unhealthy.action,
+            AutonomyAction::AttentionRequired { .. }
+        ));
     }
 }
