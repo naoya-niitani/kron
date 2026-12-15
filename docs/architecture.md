@@ -1,7 +1,7 @@
 # kron モジュール構成と将来アーキテクチャ構想
 
 `kron` の肥大化しつつある `core/src/lib.rs` および `cli/src/main.rs` をクリーンなモジュールへ分割するための構成と、今後の機能拡張・クレート昇格・リリース段階を見据えた将来アーキテクチャ構想を定義します。
-仮想ファイルシステムの階層は [`filesystem.md`](./filesystem.md)、コマンド仕様は [`command.md`](./command.md)、システム全体像と PoC 進捗は [`system.md`](./system.md) / [`poc.md`](./poc.md) を参照してください。
+仮想ファイルシステムの階層は [`filesystem.md`](./filesystem.md)、最小ブート・サービス・UI 入口の詳細は [`boot-and-ui.md`](./boot-and-ui.md)、コマンド仕様は [`command.md`](./command.md)、システム全体像と PoC 進捗は [`system.md`](./system.md) / [`poc.md`](./poc.md) を参照してください。
 
 ## 1. 設計の基本原則
 
@@ -21,7 +21,7 @@
 | `core/src/boundary.rs` | 世代連動・代謝・秘匿／不可逆の 3 層データ境界と不変条件（`GenerationBound`、`Metabolic`、`IrreversibleCounter`、`IrreversibleSecret`） |
 | `core/src/peers.rs` | `PeerState`、`PeerClusterSummary` と、ピア登録・削除・鮮度（`staleness` / `is_stale`）・集約・最小負荷健全ピア選定 |
 | `core/src/autonomy.rs` | `AutonomyPolicy`、`AutonomyAction`、`AutonomyDecision` と、決定論的な `evaluate_autonomy` / `step_autonomy` |
-| `core/src/boot.rs` | 最小ブート段階、最小サービス群の状態管理、UI 入口状態のモデルと遷移ロジック |
+| `core/src/boot.rs` | 最小ブート段階、最小サービス群の状態管理、UI 入口状態のモデルと遷移ロジック（詳細は [`boot-and-ui.md`](./boot-and-ui.md)） |
 
 ### 2.2 `cli`（`kron_cli`）
 
@@ -53,7 +53,7 @@ PoC の進展に応じて、以下の領域を段階的にモジュールまた�
 ## 5. クォータ回復後の実施順序
 
 1. **モジュール分割のみを先行実施**: 既存の挙動とテスト（29件）を維持したまま、`core` と `cli` を第 2 章の構成へ分割し、`cargo fmt --check`・`cargo clippy --workspace --all-targets`・`cargo test --workspace` を確認します。
-2. **FHS 仮想 FS ＋ ブート／サービス／UI 入口の実装**: [`filesystem.md`](./filesystem.md) に沿って階層を刷新し、`boot.rs`・サービス状態・UI 入口の最小モデルとコマンド・テストを追加します。
+2. **FHS 仮想 FS ＋ ブート／サービス／UI 入口の実装**: [`filesystem.md`](./filesystem.md) および [`boot-and-ui.md`](./boot-and-ui.md) に沿って階層を刷新し、`boot.rs`・サービス状態・UI 入口の最小モデルとコマンド・テストを追加します。
 3. **拡張領域の段階的追加**: 実ノード通信、隔離ワーカー／ローカル AI 推論、追記型ハッシュチェーン台帳、最小 Linux ブート検証を 1 テーマずつマイクロ反復で進めます。
 
 ## 6. リリース時モジュール・パッケージ構成構想

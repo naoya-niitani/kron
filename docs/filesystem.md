@@ -1,7 +1,7 @@
 # kron 仮想ファイルシステム仕様（Debian / FHS 準拠）
 
 `kron` の `cli` クレートにおける仮想ファイルシステム（VFS）のディレクトリ階層、パス配置、読み書き・ライフサイクル特性、および最小ブート・サービス・UI 入口との対応関係を定義します。
-コマンド一覧や REPL ショートカットは [`command.md`](./command.md)、システム全体像は [`system.md`](./system.md) を参照してください。
+最小ブート・サービス・UI 入口の詳細仕様は [`boot-and-ui.md`](./boot-and-ui.md)、モジュール分割と将来構想は [`architecture.md`](./architecture.md)、コマンド一覧や REPL ショートカットは [`command.md`](./command.md)、システム全体像は [`system.md`](./system.md) を参照してください。
 
 ## 1. 基本方針
 
@@ -38,7 +38,7 @@ Debian の標準階層に合わせ、ルート `/` 直下に以下のディレ�
 
 ## 3. `kron` の主要パスとデータ境界・ライフサイクル
 
-既存の `kron_core` 状態と 3 層データ境界を、FHS 階層へ次のように割り当てます。
+既存の `kron_core` 状態と 3 層データ境界、ならびにブート・サービス・UI 状態を、FHS 階層へ次のように割り当てます。
 
 ### 3.1 `/etc/kron`（設定・ポリシー系）
 
@@ -55,9 +55,9 @@ Debian の標準階層に合わせ、ルート `/` 直下に以下のディレ�
 | `/run/kron/monotonic_counter` | エントリ | 単調増加カウンタ（不可逆・第3層相当） | 読み取り専用（巻き戻し禁止、`rollback` 時も前進） |
 | `/run/kron/load_sample` | エントリ | 現在の代謝負荷サンプル（第2層：代謝） | `write` / `sample-load` / `sample-mem` で更新、`rollback` や `reset` でクリア |
 | `/run/kron/autonomy` | エントリ | 最新の自律評価アクションと理由 | 現在のノード・ピア状態に基づく評価結果を表示 |
-| `/run/kron/boot` | エントリ | 最小ブート段階（`init` / `vfs` / `services` / `ui` / `ready` / `degraded` 等） | 起動シーケンスの進行状態を保持 |
-| `/run/kron/services` | ディレクトリ | 最小サービス群（`kron-core`, `telemetry`, `autonomy`, `ui` 等）の状態 | 各サービスの起動・停止・再起動状態を反映 |
-| `/run/kron/ui` | エントリ | UI 入口状態・モード（CLI / 端末 / 今後追加する UI 入口） | 現在の UI 入口状態と利用可能なモードを表示 |
+| `/run/kron/boot` | エントリ | 最小ブート段階（`Init` / `KernelInit` / `VfsMounted` / `ServicesStarting` / `UiReady` / `Ready` / `Degraded` / `Failed` / `ShuttingDown` / `Stopped`） | ブートシーケンスの進行・縮退・停止状態を保持（詳細は [`boot-and-ui.md`](./boot-and-ui.md)） |
+| `/run/kron/services` | ディレクトリ | 最小サービス群（`kron-core`, `telemetry`, `autonomy`, `ui`）の状態 | 各サービスの起動・停止・再起動・失敗状態を反映 |
+| `/run/kron/ui` | エントリ | UI 入口状態・モード（`cli` / 将来追加する `tui`・`desktop` 等） | 現在のアクティブ UI 入口と利用可能状態を表示 |
 
 ### 3.3 `/var/lib/kron`（世代・3層境界・ピア観測系）
 
@@ -94,5 +94,5 @@ Debian の標準階層に合わせ、ルート `/` 直下に以下のディレ�
 
 ## 5. 最小ブート・サービス起動・UI 入口への接続
 
-- **ブート → サービス → UI**: 最小ブート段階が進むにつれて `/run/kron/services` 配下のサービスが起動し、最終的に `/run/kron/ui` の UI 入口へ到達するモデルとします。
+- **ブート → サービス → UI**: 最小ブート段階が進むにつれて `/run/kron/services` 配下のサービスが起動し、最終的に `/run/kron/ui` の UI 入口へ到達するモデルとします（詳細は [`boot-and-ui.md`](./boot-and-ui.md)）。
 - **CLI の位置づけ**: 現在の対話シェル（REPL）および単発コマンド実行は、最小環境でも動作する標準 CUI 入口として位置づけ、将来的な端末 UI や軽量デスクトップ UI 入口も `/run/kron/ui` と同じ状態モデルを参照できるようにします。

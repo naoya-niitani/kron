@@ -13,12 +13,11 @@
 ```mermaid
 flowchart LR
     M0["M0-1〜M0-3\nDev Env, Rust Base,\nMonotone Counter"]
-    M12["M1-1〜M2-2\nCUI Boot, Services,\nDesktop UI Entry"]
+    M12["M1-1〜M2-2\nCUI Boot, Services,\nFHS VFS & UI Entry"]
     M3["M3-1〜M3-4\nGeneration FSM, 3-Layer\nBoundary, Local AI"]
     M4["M4-1〜M4-3\nAuto Brake, 2-Node\nComm, Ledger & Recovery"]
 
     M0 --> M12 --> M3 --> M4
-
 ```
 
 世代遷移とロールバック・巻き戻り防止の検証イメージ：
@@ -30,7 +29,6 @@ stateDiagram-v2
     Trial --> Baseline: Health & Checks Passed (Commit)
     Trial --> RolledBack: Error / Timeout / Anomaly
     RolledBack --> Baseline: Restore Safe Generation\n(Keep Monotone Counter & Secret)
-
 ```
 
 ---
@@ -42,7 +40,7 @@ stateDiagram-v2
 | 完了基準 | 確認内容 |
 | --- | --- |
 | **1. 開発・検証ループの確立** | `infra/node` ベースの環境で Rust 実装と単体テスト（`cargo test` 等）が短時間で回る |
-| **2. OS ベース起動と UI 入口の確認** | 最小構成の起動・CUI 操作から始め、画面／デスクトップ UI の土台やローカル AI 接続へつなぐ手応えがある |
+| **2. OS ベース起動と UI 入口の確認** | Debian / FHS 準拠の仮想 FS・最小ブート／サービス／UI 入口のモデルから始め、実環境起動・画面／デスクトップ UI の土台やローカル AI 接続へつなぐ手応えがある |
 | **3. 3 層境界と巻き戻り防止の検証** | 世代の `Trial` / `Commit` / `Rollback` が動き、ロールバック時に単調増加カウンタやローカル秘匿領域が巻き戻らず、代謝データとの境界が保たれる |
 | **4. 制御・連携・台帳・回復の最小実証** | 過負荷時の抑制／遮断、2 ノード間の直接通信・余剰共有、ハッシュチェーン台帳の整合性検証・障害回復のうち、選定したステップが動く形で確認できる |
 
@@ -65,10 +63,10 @@ stateDiagram-v2
 | ID | ステップ | 検証内容・完了基準 |
 | --- | --- | --- |
 | **M1-1** | 最小カーネル＋初期起動（First Boot） | 仮想環境等で最小構成の Linux カーネルと初期プロセスが起動し、ブートログを確認できる |
-| **M1-2** | CUI シェルでコマンド実行 | 起動後のプロンプトからコマンドを入力でき、ファイル確認や基本操作ができる |
-| **M1-3** | 基本サービスの起動管理 | バックグラウンド処理／サービスの起動・停止・状態確認が CUI から行える |
+| **M1-2** | CUI シェルでコマンド実行 | 起動後のプロンプトからコマンドを入力でき、FHS 仮想 FS 操作や基本操作ができる |
+| **M1-3** | 基本サービスの起動管理 | ブート段階および最小サービス群（`kron-core`、`telemetry`、`autonomy`、`ui` 等）の状態確認・起動・停止・再起動や縮退（`Degraded`）が行える |
 | **M2-1** | 画面出力の確認 | 仮想環境等の画面上にグラフィックス出力が表示されることを確認できる |
-| **M2-2** | 最小ウィンドウ／デスクトップ環境の起動 | ウィンドウ表示や基本操作ができる軽量なデスクトップ環境が立ち上がり、操作の手応えを得る |
+| **M2-2** | 最小ウィンドウ／デスクトップ環境の起動 | UI 入口（`cli` / 将来の `tui`・`desktop`）のモデルと軽量デスクトップ環境の起動・操作の手応えを得る |
 
 ### 4.3 世代管理・3 層境界・ローカル AI（M3-1 〜 M3-4）
 
@@ -132,10 +130,20 @@ PoC の検証速度と焦点を守るため、以下は今回のスコープ外�
 | **M3-1 / M3-2（世代管理・3層境界・イベント）** | `Stable` / `Trial` / `Rollback` 遷移、3層分離（`GenerationBound` / `Metabolic` / `Irreversible`）、容量付きイベントリングバッファ＋種別／件数クエリ、連続シナリオ（試行→ロールバック→再試行→コミット） | `kron_core` / `cli` 単体テスト通過 |
 | **M4-1 / M4-2 の状態モデル基盤** | `/proc/loadavg`・`/proc/meminfo` 観測（`sample-load` / `sample-mem`）、`PeerState`・鮮度（stale）判定・`PeerClusterSummary`、決定論的 `AutonomyPolicy` による過負荷ブレーキ／最小負荷健全ピアへのオフロード試行・自動コミット／ロールバック | `kron_core` / `cli` 単体テスト通過 |
 
-### 8.2 今後の PoC 課題・未着手事項
+### 8.2 設計棚卸し・仕様整備（クォータ待機中に反映）
 
-| PoC 項目 | 残課題（次のマイクロ反復候補） |
+実装の一時停止期間を活用し、次の開発ステップに向けた設計・仕様を整備した（詳細は各ドキュメントを参照）。
+
+* **仮想 FS の FHS 準拠化（[`filesystem.md`](./filesystem.md)）**: ルート直下の標準階層と、`/etc/kron`、`/run/kron`、`/var/lib/kron`、`/var/log/kron`、`/proc`、`/tmp` へのライフサイクル別配置を定義。
+* **モジュール分割・将来構想・リリース構成（[`architecture.md`](./architecture.md)）**: `core` と `cli` のモジュール分割案、テスト配置方針、依存の一方向性、拡張領域・リリース時パッケージ群を整理。
+* **最小ブート・サービス・UI 入口（[`boot-and-ui.md`](./boot-and-ui.md)）**: ブート段階（`Init`〜`Ready` / `Degraded` / `Failed` / `ShuttingDown` / `Stopped`）、最小サービス群（`kron-core`、`telemetry`、`autonomy`、`ui`）の依存・操作ルール、CLI を軸とした UI 入口モデルを定義。
+
+### 8.3 今後の PoC 課題・未着手事項（次のマイクロ反復候補）
+
+| ステップ／PoC 項目 | 残課題（次のマイクロ反復候補） |
 | --- | --- |
-| **M1-1 / M1-3 / M2-1 / M2-2（実起動・サービス・UI）** | 最小 Linux カーネルでの実ブート確認、バックグラウンドサービス起動管理、画面出力・軽量デスクトップ UI の入口構築 |
+| **先行ステップ：モジュール分割** | 既存挙動とテストを維持したまま `core` と `cli` をサブモジュールへ分割（[`architecture.md`](./architecture.md) 参照） |
+| **次ステップ：FHS 仮想 FS ＋ ブート／サービス／UI モデル** | [`filesystem.md`](./filesystem.md) と [`boot-and-ui.md`](./boot-and-ui.md) に基づくパス階層刷新とブート・サービス・UI 状態の実装・テスト |
+| **M1-1 / M1-3 / M2-1 / M2-2（実起動・サービス・UI 拡張）** | 最小 Linux カーネルでの実ブート確認、バックグラウンドサービス起動管理、画面出力・軽量デスクトップ UI 入口の構築 |
 | **M3-3 / M3-4（ローカル AI 推論連携）** | 隔離ワーカー経由での軽量ローカル AI 推論呼び出しと、推論異常／レイテンシ超過時の自動ロールバック連携 |
 | **M4-2（実ノード通信）・M4-3（台帳・障害回復）** | 実ネットワーク越しの 2 ノード間直接通信・余剰共有、追記型ハッシュチェーン台帳の改ざん検知と障害注入からの回復確認 |
