@@ -1,0 +1,1815 @@
+use kron_core::NodeCore;
+use std::collections::BTreeMap;
+use std::env;
+use std::io::{self, BufRead, IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+
+const TOP_LEVEL_DIRS: [&str; 6] = ["state", "generations", "layers", "events", "proc", "tmp"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CommandError {
+    code: i32,
+    message: String,
+}
+
+impl CommandError {
+    fn new(code: i32, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+enum CommandAction {
+    Continue,
+    Exit,
+}
+
+struct ShellState {
+    node: NodeCore,
+    cwd: String,
+    history: Vec<String>,
+    tmp: BTreeMap<String, String>,
+    proc_root: PathBuf,
+}
+
+impl ShellState {
+    fn new() -> Self {
+        Self::with_proc_root("/proc")
+    }
+
+    fn with_proc_root(proc_root: impl Into<PathBuf>) -> Self {
+        Self {
+            node: NodeCore::new("kron-node"),
+            cwd: "/".to_string(),
+            history: Vec::new(),
+            tmp: BTreeMap::new(),
+            proc_root: proc_root.into(),
+        }
+    }
+
+    fn resolve_path(&self, target: Option<&str>) -> String {
+        let raw = match target {
+            None | Some("") | Some(".") => return self.cwd.clone(),
+            Some("/") => return "/".to_string(),
+            Some(p) => p,
+        };
+
+        let mut parts: Vec<&str> = if raw.starts_with('/') {
+            Vec::new()
+        } else {
+            self.cwd.split('/').filter(|s| !s.is_empty()).collect()
+        };
+
+        for seg in raw.split('/') {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                name => parts.push(name),
+            }
+        }
+
+        if parts.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{}", parts.join("/"))
+        }
+    }
+
+    fn normalize_entry_alias(path: &str) -> &str {
+        match path {
+            "/layers/generation_bound.profile" => "/layers/profile",
+            "/layers/metabolic.load_sample" => "/layers/load_sample",
+            "/layers/irreversible.secret_fingerprint" => "/layers/secret_fingerprint",
+            other => other,
+        }
+    }
+
+    fn is_dir(&self, path: &str) -> bool {
+        matches!(
+            path,
+            "/" | "/state" | "/generations" | "/layers" | "/events" | "/proc" | "/tmp"
+        )
+    }
+
+    fn tmp_entry_name(path: &str) -> Option<&str> {
+        let rest = path.strip_prefix("/tmp/")?;
+        if rest.is_empty() || rest.contains('/') {
+            None
+        } else {
+            Some(rest)
+        }
+    }
+
+    fn entry_exists(&self, path: &str) -> bool {
+        let normalized = Self::normalize_entry_alias(path);
+        if matches!(
+            normalized,
+            "/state/node_id"
+                | "/state/healthy"
+                | "/state/monotonic_counter"
+                | "/generations/phase"
+                | "/generations/committed_generation"
+                | "/generations/trial_mode"
+                | "/layers/profile"
+                | "/layers/load_sample"
+                | "/layers/secret_fingerprint"
+                | "/events/latest"
+                | "/events/count"
+                | "/events/list"
+                | "/proc/loadavg"
+                | "/proc/meminfo"
+        ) {
+            return true;
+        }
+        Self::tmp_entry_name(normalized).is_some_and(|name| self.tmp.contains_key(name))
+    }
+
+    fn path_exists(&self, path: &str) -> bool {
+        self.is_dir(path) || self.entry_exists(path)
+    }
+
+    fn dir_children(&self, dir: &str) -> Option<Vec<(String, bool)>> {
+        let list: Vec<(String, bool)> = match dir {
+            "/" => TOP_LEVEL_DIRS
+                .iter()
+                .map(|d| ((*d).to_string(), true))
+                .collect(),
+            "/state" => vec![
+                ("node_id".to_string(), false),
+                ("healthy".to_string(), false),
+                ("monotonic_counter".to_string(), false),
+            ],
+            "/generations" => vec![
+                ("phase".to_string(), false),
+                ("committed_generation".to_string(), false),
+                ("trial_mode".to_string(), false),
+            ],
+            "/layers" => vec![
+                ("profile".to_string(), false),
+                ("load_sample".to_string(), false),
+                ("secret_fingerprint".to_string(), false),
+            ],
+            "/events" => vec![
+                ("latest".to_string(), false),
+                ("count".to_string(), false),
+                ("list".to_string(), false),
+            ],
+            "/proc" => vec![
+                ("loadavg".to_string(), false),
+                ("meminfo".to_string(), false),
+            ],
+            "/tmp" => self.tmp.keys().map(|k| (k.clone(), false)).collect(),
+            _ => return None,
+        };
+        Some(list)
+    }
+
+    fn child_path(parent: &str, name: &str) -> String {
+        if parent == "/" {
+            format!("/{name}")
+        } else {
+            format!("{parent}/{name}")
+        }
+    }
+
+    fn load_display(&self) -> String {
+        self.node
+            .current_load()
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "none".to_string())
+    }
+
+    fn trial_mode_display(mode: Option<&str>) -> String {
+        mode.unwrap_or("none").to_string()
+    }
+
+    fn format_latest_event(&self) -> String {
+        self.node
+            .latest_event()
+            .map(|ev| format!("seq={}: {:?}", ev.seq, ev.kind))
+            .unwrap_or_else(|| "(none)".to_string())
+    }
+
+    fn cmd_ls(&self, target: Option<&str>) -> Result<String, CommandError> {
+        let path = self.resolve_path(target);
+        let st = self.node.status();
+        let load = self.load_display();
+
+        match path.as_str() {
+            "/" => Ok("state/  generations/  layers/  events/  proc/  tmp/".to_string()),
+            "/state" => Ok(format!(
+                "node_id={}\nhealthy={}\nmonotonic_counter={}",
+                st.node_id, st.healthy, st.monotonic_counter
+            )),
+            "/generations" => Ok(format!(
+                "phase={:?}\ncommitted_generation={}\ntrial_mode={}",
+                st.phase,
+                st.committed_generation,
+                Self::trial_mode_display(st.trial_mode.as_deref())
+            )),
+            "/layers" => Ok(format!(
+                "profile={}\nload_sample={}\nsecret_fingerprint={}",
+                st.profile, load, st.secret_fingerprint
+            )),
+            "/events" => Ok(format!(
+                "latest={}\ncount={}\nlist={} entries",
+                self.format_latest_event(),
+                self.node.event_count(),
+                self.node.event_count()
+            )),
+            "/proc" => Ok("loadavg\nmeminfo".to_string()),
+            "/tmp" => {
+                if self.tmp.is_empty() {
+                    Ok("(empty)".to_string())
+                } else {
+                    Ok(self.tmp.keys().cloned().collect::<Vec<_>>().join("\n"))
+                }
+            }
+            _ if self.entry_exists(&path) => Ok(Self::normalize_entry_alias(&path).to_string()),
+            _ => Err(CommandError::new(
+                1,
+                format!("ls: cannot access '{path}': No such file or directory in kron"),
+            )),
+        }
+    }
+
+    fn cmd_cat(&self, target: Option<&str>) -> Result<String, CommandError> {
+        let Some(raw) = target else {
+            return Err(CommandError::new(2, "cat: missing operand"));
+        };
+
+        let resolved = self.resolve_path(Some(raw));
+        if self.is_dir(&resolved) {
+            return Err(CommandError::new(
+                1,
+                format!("cat: {resolved}: Is a directory"),
+            ));
+        }
+
+        let key = Self::normalize_entry_alias(&resolved);
+        let st = self.node.status();
+
+        match key {
+            "/state/node_id" => Ok(st.node_id),
+            "/state/healthy" => Ok(st.healthy.to_string()),
+            "/state/monotonic_counter" => Ok(st.monotonic_counter.to_string()),
+            "/generations/phase" => Ok(format!("{:?}", st.phase)),
+            "/generations/committed_generation" => Ok(st.committed_generation.to_string()),
+            "/generations/trial_mode" => Ok(Self::trial_mode_display(st.trial_mode.as_deref())),
+            "/layers/profile" => Ok(st.profile),
+            "/layers/load_sample" => Ok(self.load_display()),
+            "/layers/secret_fingerprint" => Ok(st.secret_fingerprint),
+            "/events/latest" => Ok(self.format_latest_event()),
+            "/events/count" => Ok(self.node.event_count().to_string()),
+            "/events/list" => {
+                let events = self.node.events();
+                if events.is_empty() {
+                    Ok("(no events yet)".to_string())
+                } else {
+                    Ok(events
+                        .iter()
+                        .map(|ev| format!("seq={}: {:?}", ev.seq, ev.kind))
+                        .collect::<Vec<_>>()
+                        .join("\n"))
+                }
+            }
+            "/proc/loadavg" => read_proc_text(&self.proc_root.join("loadavg")),
+            "/proc/meminfo" => read_proc_text(&self.proc_root.join("meminfo")),
+            _ => {
+                if let Some(name) = Self::tmp_entry_name(key)
+                    && let Some(content) = self.tmp.get(name)
+                {
+                    return Ok(content.clone());
+                }
+                Err(CommandError::new(
+                    1,
+                    format!("cat: {raw}: No such entry in kron"),
+                ))
+            }
+        }
+    }
+
+    fn cmd_stat(&self, target: Option<&str>) -> Result<String, CommandError> {
+        let resolved = self.resolve_path(target);
+        let path = Self::normalize_entry_alias(&resolved);
+
+        let info = match path {
+            "/" => "path=/ kind=directory domain=root rollback=n/a".to_string(),
+            "/state" => {
+                "path=/state kind=directory domain=node_state rollback=monotonic_preserved"
+                    .to_string()
+            }
+            "/state/node_id" => {
+                "path=/state/node_id kind=entry dir=/state layer=immutable writable=false rollback=preserved"
+                    .to_string()
+            }
+            "/state/healthy" => {
+                "path=/state/healthy kind=entry dir=/state layer=node_state writable=true rollback=preserved"
+                    .to_string()
+            }
+            "/state/monotonic_counter" => {
+                "path=/state/monotonic_counter kind=entry dir=/state layer=irreversible writable=false rollback=advance_only"
+                    .to_string()
+            }
+            "/generations" => {
+                "path=/generations kind=directory domain=generation_lifecycle rollback=revert_trial"
+                    .to_string()
+            }
+            "/generations/phase" => {
+                "path=/generations/phase kind=entry dir=/generations layer=generation_lifecycle writable=false rollback=revert_to_stable"
+                    .to_string()
+            }
+            "/generations/committed_generation" => {
+                "path=/generations/committed_generation kind=entry dir=/generations layer=generation_lifecycle writable=false rollback=preserved"
+                    .to_string()
+            }
+            "/generations/trial_mode" => {
+                "path=/generations/trial_mode kind=entry dir=/generations layer=generation_bound writable=false rollback=revert_to_committed"
+                    .to_string()
+            }
+            "/layers" => {
+                "path=/layers kind=directory domain=three_layer_boundary generation=revert metabolic=flush irreversible=immutable"
+                    .to_string()
+            }
+            "/layers/profile" => {
+                "path=/layers/profile kind=entry dir=/layers layer=generation_bound writable=false rollback=revert_to_committed"
+                    .to_string()
+            }
+            "/layers/load_sample" => {
+                "path=/layers/load_sample kind=entry dir=/layers layer=metabolic writable=true rollback=flush"
+                    .to_string()
+            }
+            "/layers/secret_fingerprint" => {
+                "path=/layers/secret_fingerprint kind=entry dir=/layers layer=irreversible writable=false rollback=immutable"
+                    .to_string()
+            }
+            "/events" => {
+                "path=/events kind=directory domain=event_log writable=false rollback=monotonic_append"
+                    .to_string()
+            }
+            "/events/latest" | "/events/count" | "/events/list" => format!(
+                "path={path} kind=entry dir=/events layer=event_log writable=false rollback=monotonic_append"
+            ),
+            "/proc" => {
+                "path=/proc kind=directory domain=linux_proc writable=false rollback=external_source"
+                    .to_string()
+            }
+            "/proc/loadavg" | "/proc/meminfo" => format!(
+                "path={path} kind=entry dir=/proc layer=linux_proc writable=false rollback=external_source"
+            ),
+            "/tmp" => format!(
+                "path=/tmp kind=directory domain=scratch_tmp entries={} writable=true rollback=session_volatile",
+                self.tmp.len()
+            ),
+            _ => {
+                if let Some(name) = Self::tmp_entry_name(path)
+                    && let Some(content) = self.tmp.get(name)
+                {
+                    format!(
+                        "path={path} kind=entry dir=/tmp layer=scratch_tmp writable=true removable=true bytes={} rollback=session_volatile",
+                        content.len()
+                    )
+                } else {
+                    return Err(CommandError::new(
+                        1,
+                        format!("stat: cannot stat '{resolved}': No such path in kron"),
+                    ));
+                }
+            }
+        };
+
+        Ok(info)
+    }
+
+    fn cmd_tree(&self, target: Option<&str>) -> Result<String, CommandError> {
+        let resolved = self.resolve_path(target);
+        let path = Self::normalize_entry_alias(&resolved);
+
+        if !self.path_exists(path) {
+            return Err(CommandError::new(
+                1,
+                format!("tree: '{resolved}': No such file or directory in kron"),
+            ));
+        }
+
+        let mut lines = Vec::new();
+        lines.push(path.to_string());
+        if self.is_dir(path) {
+            self.render_tree_children(path, "", &mut lines);
+        }
+        Ok(lines.join("\n"))
+    }
+
+    fn render_tree_children(&self, dir: &str, prefix: &str, lines: &mut Vec<String>) {
+        let Some(children) = self.dir_children(dir) else {
+            return;
+        };
+        let len = children.len();
+        for (idx, (name, is_subdir)) in children.into_iter().enumerate() {
+            let is_last = idx + 1 == len;
+            let branch = if is_last { "└── " } else { "├── " };
+            let label = if is_subdir {
+                format!("{name}/")
+            } else {
+                name.clone()
+            };
+            lines.push(format!("{prefix}{branch}{label}"));
+
+            if is_subdir {
+                let next_prefix = if is_last {
+                    format!("{prefix}    ")
+                } else {
+                    format!("{prefix}│   ")
+                };
+                let child_abs = Self::child_path(dir, &name);
+                self.render_tree_children(&child_abs, &next_prefix, lines);
+            }
+        }
+    }
+
+    fn cmd_find(&self, target: Option<&str>) -> Result<String, CommandError> {
+        let resolved = self.resolve_path(target);
+        let path = Self::normalize_entry_alias(&resolved);
+
+        if !self.path_exists(path) {
+            return Err(CommandError::new(
+                1,
+                format!("find: '{resolved}': No such file or directory in kron"),
+            ));
+        }
+
+        let mut out = Vec::new();
+        self.collect_find_paths(path, &mut out);
+        Ok(out.join("\n"))
+    }
+
+    fn collect_find_paths(&self, path: &str, out: &mut Vec<String>) {
+        out.push(path.to_string());
+        if let Some(children) = self.dir_children(path) {
+            for (name, _) in children {
+                let child = Self::child_path(path, &name);
+                self.collect_find_paths(&child, out);
+            }
+        }
+    }
+
+    fn cmd_touch(&mut self, target: Option<&str>) -> Result<String, CommandError> {
+        let Some(raw) = target else {
+            return Err(CommandError::new(2, "usage: touch <target>"));
+        };
+        let path = self.resolve_path(Some(raw));
+        if self.is_dir(&path) {
+            return Err(CommandError::new(
+                1,
+                format!("touch: cannot touch '{path}': Is a directory"),
+            ));
+        }
+        let Some(name) = Self::tmp_entry_name(&path) else {
+            return Err(CommandError::new(
+                1,
+                format!(
+                    "touch: cannot touch '{path}': only entries directly under /tmp can be created"
+                ),
+            ));
+        };
+        let created = !self.tmp.contains_key(name);
+        self.tmp.entry(name.to_string()).or_default();
+        if created {
+            Ok(format!("created {path}"))
+        } else {
+            Ok(format!("updated {path}"))
+        }
+    }
+
+    fn cmd_write(&mut self, args: &[&str]) -> Result<String, CommandError> {
+        if args.len() < 2 {
+            return Err(CommandError::new(2, "usage: write <target> <value...>"));
+        }
+        let raw_target = args[0];
+        let value = args[1..].join(" ");
+        let resolved = self.resolve_path(Some(raw_target));
+
+        if self.is_dir(&resolved) {
+            return Err(CommandError::new(
+                1,
+                format!("write: '{resolved}': Is a directory"),
+            ));
+        }
+
+        let path = Self::normalize_entry_alias(&resolved).to_string();
+        match path.as_str() {
+            "/state/healthy" => match value.as_str() {
+                "true" => {
+                    self.node.set_healthy(true);
+                    Ok("healthy=true".to_string())
+                }
+                "false" => {
+                    self.node.set_healthy(false);
+                    Ok("healthy=false".to_string())
+                }
+                _ => Err(CommandError::new(
+                    2,
+                    format!("write: /state/healthy expects 'true' or 'false' (got '{value}')"),
+                )),
+            },
+            "/layers/load_sample" => {
+                let sample = value.parse::<u32>().map_err(|_| {
+                    CommandError::new(
+                        2,
+                        format!("write: /layers/load_sample expects u32 (got '{value}')"),
+                    )
+                })?;
+                self.node.record_load(sample);
+                Ok(format!("load_sample={sample}"))
+            }
+            _ => {
+                if let Some(name) = Self::tmp_entry_name(&path) {
+                    let bytes = value.len();
+                    self.tmp.insert(name.to_string(), value);
+                    Ok(format!("wrote {path} ({bytes} bytes)"))
+                } else if self.entry_exists(&path) {
+                    Err(CommandError::new(
+                        1,
+                        format!("write: '{path}' is read-only"),
+                    ))
+                } else {
+                    Err(CommandError::new(
+                        1,
+                        format!("write: cannot write '{path}': No such writable entry in kron"),
+                    ))
+                }
+            }
+        }
+    }
+
+    fn cmd_rm(&mut self, target: Option<&str>) -> Result<String, CommandError> {
+        let Some(raw) = target else {
+            return Err(CommandError::new(2, "usage: rm <target>"));
+        };
+        let path = self.resolve_path(Some(raw));
+        if self.is_dir(&path) {
+            return Err(CommandError::new(
+                1,
+                format!("rm: cannot remove '{path}': Is a directory"),
+            ));
+        }
+        let Some(name) = Self::tmp_entry_name(&path) else {
+            return Err(CommandError::new(
+                1,
+                format!("rm: cannot remove '{path}': protected or read-only path"),
+            ));
+        };
+        if self.tmp.remove(name).is_some() {
+            Ok(format!("removed {path}"))
+        } else {
+            Err(CommandError::new(
+                1,
+                format!("rm: cannot remove '{path}': No such entry in /tmp"),
+            ))
+        }
+    }
+
+    fn cmd_reset(&mut self, target: Option<&str>) -> Result<String, CommandError> {
+        let Some(raw) = target else {
+            let prev_load = self.node.flush_load();
+            let cleared_tmp = self.tmp.len();
+            self.tmp.clear();
+            return Ok(format!(
+                "reset load_sample (was {:?}) and /tmp ({cleared_tmp} entries)",
+                prev_load
+            ));
+        };
+
+        let resolved = self.resolve_path(Some(raw));
+        let normalized = Self::normalize_entry_alias(&resolved);
+
+        match (raw, normalized) {
+            ("all", _) | ("/", "/") => {
+                let prev_load = self.node.flush_load();
+                let cleared_tmp = self.tmp.len();
+                self.tmp.clear();
+                Ok(format!(
+                    "reset load_sample (was {:?}) and /tmp ({cleared_tmp} entries)",
+                    prev_load
+                ))
+            }
+            ("load_sample", _) | ("metabolic", _) | (_, "/layers/load_sample") => {
+                let prev = self.node.flush_load();
+                Ok(format!("reset /layers/load_sample (was {prev:?})"))
+            }
+            ("tmp", _) | (_, "/tmp") => {
+                let count = self.tmp.len();
+                self.tmp.clear();
+                Ok(format!("reset /tmp (cleared {count} entries)"))
+            }
+            _ => {
+                if let Some(name) = Self::tmp_entry_name(normalized) {
+                    if let Some(entry) = self.tmp.get_mut(name) {
+                        entry.clear();
+                        Ok(format!("reset {normalized} (emptied)"))
+                    } else {
+                        Err(CommandError::new(
+                            1,
+                            format!("reset: '{normalized}': No such entry in /tmp"),
+                        ))
+                    }
+                } else {
+                    Err(CommandError::new(
+                        1,
+                        format!(
+                            "reset: cannot reset '{raw}' (supported: [all|load_sample|/tmp|/tmp/<name>])"
+                        ),
+                    ))
+                }
+            }
+        }
+    }
+
+    fn write_history(&self, out: &mut dyn Write) -> io::Result<()> {
+        if self.history.is_empty() {
+            return writeln!(out, "(no history yet)");
+        }
+        for (idx, entry) in self.history.iter().enumerate() {
+            writeln!(out, "{}: {}", idx + 1, entry)?;
+        }
+        Ok(())
+    }
+
+    fn write_status(&self, out: &mut dyn Write) -> io::Result<()> {
+        let st = self.node.status();
+        let load = self.load_display();
+        writeln!(
+            out,
+            "node={} healthy={} phase={:?} gen={} profile={} load={} counter={}",
+            st.node_id,
+            st.healthy,
+            st.phase,
+            st.committed_generation,
+            st.profile,
+            load,
+            st.monotonic_counter
+        )
+    }
+
+    fn write_events(&mut self, drain: bool, out: &mut dyn Write) -> io::Result<()> {
+        let list = if drain {
+            self.node.drain_events()
+        } else {
+            self.node.events()
+        };
+
+        if list.is_empty() {
+            return writeln!(out, "(no events yet)");
+        }
+
+        for ev in list {
+            writeln!(out, "seq={}: {:?}", ev.seq, ev.kind)?;
+        }
+        Ok(())
+    }
+
+    fn execute_line(&mut self, line: &str) -> (bool, i32) {
+        let stdout = io::stdout();
+        let stderr = io::stderr();
+        let mut out = stdout.lock();
+        let mut err = stderr.lock();
+        self.execute_line_with_io(line, &mut out, &mut err)
+    }
+
+    fn execute_line_with_io(
+        &mut self,
+        line: &str,
+        out: &mut dyn Write,
+        err_out: &mut dyn Write,
+    ) -> (bool, i32) {
+        let trimmed = line.trim();
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        let Some((&cmd, args)) = tokens.split_first() else {
+            return (true, 0);
+        };
+
+        if cmd != "history" {
+            self.history.push(trimmed.to_string());
+        }
+
+        match self.dispatch(cmd, args, out) {
+            Ok(CommandAction::Continue) => (true, 0),
+            Ok(CommandAction::Exit) => (false, 0),
+            Err(err) => {
+                let _ = writeln!(err_out, "{}", err.message);
+                (true, err.code)
+            }
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        cmd: &str,
+        args: &[&str],
+        out: &mut dyn Write,
+    ) -> Result<CommandAction, CommandError> {
+        match cmd {
+            "exit" | "quit" => return Ok(CommandAction::Exit),
+            "clear" => {
+                let _ = write!(out, "\x1B[2J\x1B[H");
+                let _ = out.flush();
+            }
+            "echo" => {
+                let _ = writeln!(out, "{}", args.join(" "));
+            }
+            "help" => {
+                let _ = writeln!(out, "{}", help_text());
+            }
+            "history" => {
+                let _ = self.write_history(out);
+            }
+            "pwd" => {
+                let _ = writeln!(out, "{}", self.cwd);
+            }
+            "ls" => {
+                let text = self.cmd_ls(args.first().copied())?;
+                let _ = writeln!(out, "{text}");
+            }
+            "cd" => {
+                let next = match args.first().copied() {
+                    Some(raw) => self.resolve_path(Some(raw)),
+                    None => "/".to_string(),
+                };
+                if self.is_dir(&next) {
+                    self.cwd = next;
+                } else if self.entry_exists(&next) {
+                    return Err(CommandError::new(1, format!("cd: not a directory: {next}")));
+                } else {
+                    return Err(CommandError::new(
+                        1,
+                        format!("cd: no such directory: {next}"),
+                    ));
+                }
+            }
+            "cat" => {
+                let text = self.cmd_cat(args.first().copied())?;
+                let _ = writeln!(out, "{text}");
+            }
+            "stat" => {
+                let text = self.cmd_stat(args.first().copied())?;
+                let _ = writeln!(out, "{text}");
+            }
+            "tree" => {
+                let text = self.cmd_tree(args.first().copied())?;
+                let _ = writeln!(out, "{text}");
+            }
+            "find" => {
+                let text = self.cmd_find(args.first().copied())?;
+                let _ = writeln!(out, "{text}");
+            }
+            "touch" => {
+                let msg = self.cmd_touch(args.first().copied())?;
+                let _ = writeln!(out, "{msg}");
+            }
+            "write" => {
+                let msg = self.cmd_write(args)?;
+                let _ = writeln!(out, "{msg}");
+            }
+            "rm" => {
+                let msg = self.cmd_rm(args.first().copied())?;
+                let _ = writeln!(out, "{msg}");
+            }
+            "reset" => {
+                let msg = self.cmd_reset(args.first().copied())?;
+                let _ = writeln!(out, "{msg}");
+            }
+            "health" => match args.first().copied() {
+                None => {
+                    let _ = writeln!(out, "healthy={}", self.node.status().healthy);
+                }
+                Some("true") => {
+                    self.node.set_healthy(true);
+                    let _ = self.write_status(out);
+                }
+                Some("false") => {
+                    self.node.set_healthy(false);
+                    let _ = self.write_status(out);
+                }
+                Some(other) => {
+                    return Err(CommandError::new(
+                        2,
+                        format!("usage: health [true|false] (got '{other}')"),
+                    ));
+                }
+            },
+            "status" => {
+                let _ = self.write_status(out);
+            }
+            "tick" => {
+                let count = match args.first().copied() {
+                    None => 1,
+                    Some(raw) => raw.parse::<usize>().map_err(|_| {
+                        CommandError::new(2, format!("usage: tick [n] (invalid count '{raw}')"))
+                    })?,
+                }
+                .max(1);
+                for _ in 0..count {
+                    let _ = self.node.advance();
+                }
+                let _ = self.write_status(out);
+            }
+            "load" => {
+                let Some(raw) = args.first().copied() else {
+                    return Err(CommandError::new(2, "usage: load <u32>"));
+                };
+                let val = raw.parse::<u32>().map_err(|_| {
+                    CommandError::new(2, format!("usage: load <u32> (got '{raw}')"))
+                })?;
+                self.node.record_load(val);
+                let _ = writeln!(out, "load_sample={val}");
+            }
+            "trial" => {
+                let mode = args.first().copied().unwrap_or("default-trial");
+                if let Err(err) = self.node.begin_trial(mode) {
+                    return Err(CommandError::new(1, format!("trial error: {err}")));
+                }
+                let _ = self.write_status(out);
+            }
+            "commit" => {
+                if let Err(err) = self.node.commit_trial() {
+                    return Err(CommandError::new(1, format!("commit error: {err}")));
+                }
+                let _ = self.write_status(out);
+            }
+            "rollback" => {
+                if let Err(err) = self.node.rollback_trial() {
+                    return Err(CommandError::new(1, format!("rollback error: {err}")));
+                }
+                let _ = self.write_status(out);
+            }
+            "sample-load" => {
+                let sample = read_linux_load_sample(&self.proc_root.join("loadavg"))
+                    .map_err(|err| CommandError::new(1, format!("sample-load error: {err}")))?;
+                self.node.record_load(sample);
+                let _ = writeln!(out, "sampled /proc/loadavg -> load_sample={sample}");
+            }
+            "sample-mem" => {
+                let pct = read_linux_mem_usage_pct(&self.proc_root.join("meminfo"))
+                    .map_err(|err| CommandError::new(1, format!("sample-mem error: {err}")))?;
+                self.node.record_load(pct);
+                let _ = writeln!(out, "sampled /proc/meminfo -> load_sample={pct}%");
+            }
+            "events" => {
+                let drain = match args.first().copied() {
+                    None => false,
+                    Some("drain") => true,
+                    Some(other) => {
+                        return Err(CommandError::new(
+                            2,
+                            format!("usage: events [drain] (unexpected '{other}')"),
+                        ));
+                    }
+                };
+                let _ = self.write_events(drain, out);
+            }
+            other => {
+                return Err(CommandError::new(
+                    2,
+                    format!("unknown command: {other} (type 'help')"),
+                ));
+            }
+        }
+        Ok(CommandAction::Continue)
+    }
+}
+
+fn help_text() -> &'static str {
+    concat!(
+        "navigation: pwd, ls [path], cd [path], cat <target>, stat [path], tree [path], find [path]\n",
+        "files/util: touch <target>, write <target> <value...>, rm <target>, reset [target], echo <text...>, clear, history, help, exit|quit\n",
+        "node/gen  : status, tick [n], health [true|false], load <u32>, sample-load, sample-mem, trial [mode], commit, rollback, events [drain]\n",
+        "keys (TTY): Up/Down history, Left/Right/Home/End/Backspace/Delete edit, Ctrl+C cancel, Ctrl+D eof, Ctrl+L clear"
+    )
+}
+
+fn read_proc_text(path: &Path) -> Result<String, CommandError> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|err| CommandError::new(1, format!("failed to read {}: {err}", path.display())))?;
+    Ok(raw.trim_end().to_string())
+}
+
+fn read_linux_load_sample(path: &Path) -> Result<u32, String> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+    let first = raw
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| format!("empty {}", path.display()))?;
+    let load_1m: f32 = first
+        .parse()
+        .map_err(|err| format!("invalid loadavg value '{first}': {err}"))?;
+
+    if !load_1m.is_finite() || load_1m < 0.0 {
+        return Err(format!("unexpected loadavg value: {load_1m}"));
+    }
+
+    let scaled = (load_1m * 100.0).round();
+    let sample = if scaled >= u32::MAX as f32 {
+        u32::MAX
+    } else {
+        scaled as u32
+    };
+    Ok(sample)
+}
+
+fn read_linux_mem_usage_pct(path: &Path) -> Result<u32, String> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+
+    let mut mem_total_kib: Option<u64> = None;
+    let mut mem_available_kib: Option<u64> = None;
+
+    for line in raw.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(key) = parts.next() else {
+            continue;
+        };
+        let Some(val_str) = parts.next() else {
+            continue;
+        };
+
+        match key {
+            "MemTotal:" => {
+                mem_total_kib = Some(
+                    val_str
+                        .parse::<u64>()
+                        .map_err(|err| format!("invalid MemTotal '{val_str}': {err}"))?,
+                );
+            }
+            "MemAvailable:" => {
+                mem_available_kib = Some(
+                    val_str
+                        .parse::<u64>()
+                        .map_err(|err| format!("invalid MemAvailable '{val_str}': {err}"))?,
+                );
+            }
+            _ => {}
+        }
+
+        if mem_total_kib.is_some() && mem_available_kib.is_some() {
+            break;
+        }
+    }
+
+    let total = mem_total_kib.ok_or_else(|| "MemTotal not found in /proc/meminfo".to_string())?;
+    let available =
+        mem_available_kib.ok_or_else(|| "MemAvailable not found in /proc/meminfo".to_string())?;
+
+    if total == 0 {
+        return Err("MemTotal is zero in /proc/meminfo".to_string());
+    }
+
+    let used = total.saturating_sub(available);
+    let pct = ((used.saturating_mul(100)).saturating_add(total / 2)) / total;
+    Ok(pct.min(100) as u32)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeyEvent {
+    Char(char),
+    Enter,
+    Backspace,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    CtrlC,
+    CtrlD,
+    CtrlL,
+    Unknown,
+}
+
+#[derive(Debug, Default)]
+struct LineBuffer {
+    chars: Vec<char>,
+    cursor: usize,
+    history_idx: Option<usize>,
+    draft: Vec<char>,
+}
+
+impl LineBuffer {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.chars.is_empty()
+    }
+
+    fn as_string(&self) -> String {
+        self.chars.iter().collect()
+    }
+
+    fn before_cursor_string(&self) -> String {
+        self.chars[..self.cursor].iter().collect()
+    }
+
+    fn insert_char(&mut self, ch: char) {
+        self.chars.insert(self.cursor, ch);
+        self.cursor += 1;
+    }
+
+    fn backspace(&mut self) -> bool {
+        if self.cursor == 0 {
+            return false;
+        }
+        self.cursor -= 1;
+        self.chars.remove(self.cursor);
+        true
+    }
+
+    fn delete(&mut self) -> bool {
+        if self.cursor >= self.chars.len() {
+            return false;
+        }
+        self.chars.remove(self.cursor);
+        true
+    }
+
+    fn move_left(&mut self) -> bool {
+        if self.cursor == 0 {
+            return false;
+        }
+        self.cursor -= 1;
+        true
+    }
+
+    fn move_right(&mut self) -> bool {
+        if self.cursor >= self.chars.len() {
+            return false;
+        }
+        self.cursor += 1;
+        true
+    }
+
+    fn move_home(&mut self) -> bool {
+        if self.cursor == 0 {
+            return false;
+        }
+        self.cursor = 0;
+        true
+    }
+
+    fn move_end(&mut self) -> bool {
+        if self.cursor == self.chars.len() {
+            return false;
+        }
+        self.cursor = self.chars.len();
+        true
+    }
+
+    fn history_up(&mut self, history: &[String]) -> bool {
+        if history.is_empty() {
+            return false;
+        }
+        let next_idx = match self.history_idx {
+            None => {
+                self.draft = self.chars.clone();
+                history.len() - 1
+            }
+            Some(0) => return false,
+            Some(idx) => idx - 1,
+        };
+        self.history_idx = Some(next_idx);
+        self.chars = history[next_idx].chars().collect();
+        self.cursor = self.chars.len();
+        true
+    }
+
+    fn history_down(&mut self, history: &[String]) -> bool {
+        let Some(curr) = self.history_idx else {
+            return false;
+        };
+        if curr + 1 < history.len() {
+            let next_idx = curr + 1;
+            self.history_idx = Some(next_idx);
+            self.chars = history[next_idx].chars().collect();
+        } else {
+            self.history_idx = None;
+            self.chars = std::mem::take(&mut self.draft);
+        }
+        self.cursor = self.chars.len();
+        true
+    }
+}
+
+enum ReadLineOutcome {
+    Line(String),
+    Interrupted,
+    Eof,
+}
+
+fn decode_csi_sequence(params: &[u8], final_byte: u8) -> KeyEvent {
+    match final_byte {
+        b'A' => KeyEvent::Up,
+        b'B' => KeyEvent::Down,
+        b'C' => KeyEvent::Right,
+        b'D' => KeyEvent::Left,
+        b'H' => KeyEvent::Home,
+        b'F' => KeyEvent::End,
+        b'~' => match params {
+            b"1" | b"7" => KeyEvent::Home,
+            b"3" => KeyEvent::Delete,
+            b"4" | b"8" => KeyEvent::End,
+            _ => KeyEvent::Unknown,
+        },
+        _ => KeyEvent::Unknown,
+    }
+}
+
+fn read_single_byte(reader: &mut impl Read) -> io::Result<Option<u8>> {
+    let mut byte = [0u8; 1];
+    loop {
+        match reader.read(&mut byte) {
+            Ok(0) => return Ok(None),
+            Ok(_) => return Ok(Some(byte[0])),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn read_key_event(reader: &mut impl Read) -> io::Result<Option<KeyEvent>> {
+    let Some(b) = read_single_byte(reader)? else {
+        return Ok(None);
+    };
+
+    let ev = match b {
+        0x01 => KeyEvent::Home,
+        0x03 => KeyEvent::CtrlC,
+        0x04 => KeyEvent::CtrlD,
+        0x05 => KeyEvent::End,
+        0x0C => KeyEvent::CtrlL,
+        b'\r' | b'\n' => KeyEvent::Enter,
+        0x7F | 0x08 => KeyEvent::Backspace,
+        0x1B => {
+            let Some(next) = read_single_byte(reader)? else {
+                return Ok(None);
+            };
+            match next {
+                b'[' => {
+                    let mut params = Vec::new();
+                    loop {
+                        let Some(c) = read_single_byte(reader)? else {
+                            return Ok(None);
+                        };
+                        if (0x30..=0x3F).contains(&c) {
+                            if params.len() < 16 {
+                                params.push(c);
+                            }
+                        } else if (0x20..=0x2F).contains(&c) {
+                            // Intermediate CSI bytes; keep scanning for final byte.
+                        } else {
+                            break decode_csi_sequence(&params, c);
+                        }
+                    }
+                }
+                b'O' => {
+                    let Some(c) = read_single_byte(reader)? else {
+                        return Ok(None);
+                    };
+                    match c {
+                        b'A' => KeyEvent::Up,
+                        b'B' => KeyEvent::Down,
+                        b'C' => KeyEvent::Right,
+                        b'D' => KeyEvent::Left,
+                        b'H' => KeyEvent::Home,
+                        b'F' => KeyEvent::End,
+                        _ => KeyEvent::Unknown,
+                    }
+                }
+                _ => KeyEvent::Unknown,
+            }
+        }
+        0x20..=0x7E => KeyEvent::Char(b as char),
+        0x80..=0xFF => {
+            let width = if (b & 0xE0) == 0xC0 {
+                2
+            } else if (b & 0xF0) == 0xE0 {
+                3
+            } else if (b & 0xF8) == 0xF0 {
+                4
+            } else {
+                return Ok(Some(KeyEvent::Unknown));
+            };
+            let mut utf8 = [0u8; 4];
+            utf8[0] = b;
+            for slot in &mut utf8[1..width] {
+                let Some(cont) = read_single_byte(reader)? else {
+                    return Ok(None);
+                };
+                *slot = cont;
+            }
+            match std::str::from_utf8(&utf8[..width]) {
+                Ok(s) => s
+                    .chars()
+                    .next()
+                    .map(KeyEvent::Char)
+                    .unwrap_or(KeyEvent::Unknown),
+                Err(_) => KeyEvent::Unknown,
+            }
+        }
+        _ => KeyEvent::Unknown,
+    };
+
+    Ok(Some(ev))
+}
+
+fn redraw_line(out: &mut impl Write, prompt: &str, buf: &LineBuffer) -> io::Result<()> {
+    let full = buf.as_string();
+    write!(out, "\r{prompt}{full}\x1B[K")?;
+    if buf.cursor < buf.chars.len() {
+        let prefix = buf.before_cursor_string();
+        write!(out, "\r{prompt}{prefix}")?;
+    }
+    out.flush()
+}
+
+#[cfg(target_os = "linux")]
+mod raw_term {
+    use std::io;
+    use std::os::fd::AsRawFd;
+
+    const TCSANOW: i32 = 0;
+    const ISIG: u32 = 0o000_001;
+    const ICANON: u32 = 0o000_002;
+    const ECHO: u32 = 0o000_010;
+    const IEXTEN: u32 = 0o100_000;
+    const ICRNL: u32 = 0o000_400;
+    const IXON: u32 = 0o002_000;
+    const VTIME: usize = 5;
+    const VMIN: usize = 6;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Termios {
+        c_iflag: u32,
+        c_oflag: u32,
+        c_cflag: u32,
+        c_lflag: u32,
+        c_line: u8,
+        c_cc: [u8; 32],
+        c_ispeed: u32,
+        c_ospeed: u32,
+    }
+
+    impl Termios {
+        fn zeroed() -> Self {
+            Self {
+                c_iflag: 0,
+                c_oflag: 0,
+                c_cflag: 0,
+                c_lflag: 0,
+                c_line: 0,
+                c_cc: [0; 32],
+                c_ispeed: 0,
+                c_ospeed: 0,
+            }
+        }
+    }
+
+    unsafe extern "C" {
+        fn tcgetattr(fd: i32, termios_p: *mut Termios) -> i32;
+        fn tcsetattr(fd: i32, optional_actions: i32, termios_p: *const Termios) -> i32;
+    }
+
+    pub struct RawModeGuard {
+        fd: i32,
+        original: Termios,
+    }
+
+    impl RawModeGuard {
+        pub fn enter(stdin: &io::Stdin) -> io::Result<Self> {
+            let fd = stdin.as_raw_fd();
+            let mut original = Termios::zeroed();
+            // SAFETY: `original` points to valid initialized `Termios` memory matching Linux ABI.
+            let rc = unsafe { tcgetattr(fd, &mut original) };
+            if rc != 0 {
+                return Err(io::Error::last_os_error());
+            }
+
+            let mut raw = original;
+            raw.c_iflag &= !(ICRNL | IXON);
+            raw.c_lflag &= !(ICANON | ECHO | ISIG | IEXTEN);
+            raw.c_cc[VMIN] = 1;
+            raw.c_cc[VTIME] = 0;
+
+            // SAFETY: `raw` is a valid `Termios` derived from `tcgetattr`.
+            let rc = unsafe { tcsetattr(fd, TCSANOW, &raw) };
+            if rc != 0 {
+                return Err(io::Error::last_os_error());
+            }
+
+            Ok(Self { fd, original })
+        }
+    }
+
+    impl Drop for RawModeGuard {
+        fn drop(&mut self) {
+            // SAFETY: Restores the original `Termios` captured on `RawModeGuard::enter`.
+            unsafe {
+                tcsetattr(self.fd, TCSANOW, &self.original);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_interactive_line(
+    stdin: &io::Stdin,
+    stdout: &mut io::Stdout,
+    prompt: &str,
+    history: &[String],
+) -> io::Result<ReadLineOutcome> {
+    let Ok(_guard) = raw_term::RawModeGuard::enter(stdin) else {
+        return read_fallback_line(stdin, stdout, prompt);
+    };
+
+    let mut lock = stdin.lock();
+    let mut out = stdout.lock();
+    write!(out, "{prompt}")?;
+    out.flush()?;
+
+    let mut buf = LineBuffer::new();
+
+    loop {
+        let Some(key) = read_key_event(&mut lock)? else {
+            writeln!(out)?;
+            out.flush()?;
+            return Ok(ReadLineOutcome::Eof);
+        };
+
+        match key {
+            KeyEvent::Char(ch) => {
+                buf.insert_char(ch);
+                redraw_line(&mut out, prompt, &buf)?;
+            }
+            KeyEvent::Backspace => {
+                if buf.backspace() {
+                    redraw_line(&mut out, prompt, &buf)?;
+                }
+            }
+            KeyEvent::Delete => {
+                if buf.delete() {
+                    redraw_line(&mut out, prompt, &buf)?;
+                }
+            }
+            KeyEvent::Left => {
+                if buf.move_left() {
+                    redraw_line(&mut out, prompt, &buf)?;
+                }
+            }
+            KeyEvent::Right => {
+                if buf.move_right() {
+                    redraw_line(&mut out, prompt, &buf)?;
+                }
+            }
+            KeyEvent::Home => {
+                if buf.move_home() {
+                    redraw_line(&mut out, prompt, &buf)?;
+                }
+            }
+            KeyEvent::End => {
+                if buf.move_end() {
+                    redraw_line(&mut out, prompt, &buf)?;
+                }
+            }
+            KeyEvent::Up => {
+                if buf.history_up(history) {
+                    redraw_line(&mut out, prompt, &buf)?;
+                }
+            }
+            KeyEvent::Down => {
+                if buf.history_down(history) {
+                    redraw_line(&mut out, prompt, &buf)?;
+                }
+            }
+            KeyEvent::CtrlL => {
+                write!(out, "\x1B[2J\x1B[H")?;
+                redraw_line(&mut out, prompt, &buf)?;
+            }
+            KeyEvent::CtrlC => {
+                writeln!(out, "^C")?;
+                out.flush()?;
+                return Ok(ReadLineOutcome::Interrupted);
+            }
+            KeyEvent::CtrlD => {
+                if buf.is_empty() {
+                    writeln!(out)?;
+                    out.flush()?;
+                    return Ok(ReadLineOutcome::Eof);
+                }
+            }
+            KeyEvent::Enter => {
+                writeln!(out)?;
+                out.flush()?;
+                return Ok(ReadLineOutcome::Line(buf.as_string()));
+            }
+            KeyEvent::Unknown => {}
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn read_interactive_line(
+    stdin: &io::Stdin,
+    stdout: &mut io::Stdout,
+    prompt: &str,
+    _history: &[String],
+) -> io::Result<ReadLineOutcome> {
+    read_fallback_line(stdin, stdout, prompt)
+}
+
+fn read_fallback_line(
+    stdin: &io::Stdin,
+    stdout: &mut io::Stdout,
+    prompt: &str,
+) -> io::Result<ReadLineOutcome> {
+    {
+        let mut out = stdout.lock();
+        write!(out, "{prompt}")?;
+        out.flush()?;
+    }
+
+    let mut line = String::new();
+    match stdin.lock().read_line(&mut line)? {
+        0 => Ok(ReadLineOutcome::Eof),
+        _ => Ok(ReadLineOutcome::Line(line)),
+    }
+}
+
+fn main() {
+    let mut shell = ShellState::new();
+    let args: Vec<String> = env::args().skip(1).collect();
+
+    if !args.is_empty() {
+        let joined = args.join(" ");
+        let (_, code) = shell.execute_line(&joined);
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return;
+    }
+
+    println!("kron terminal UI (type 'help' for commands, 'exit' to quit)");
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+    let is_tty = stdin.is_terminal();
+
+    loop {
+        let prompt = format!("kron:{}> ", shell.cwd);
+        let outcome = if is_tty {
+            read_interactive_line(&stdin, &mut stdout, &prompt, &shell.history)
+        } else {
+            read_fallback_line(&stdin, &mut stdout, &prompt)
+        };
+
+        match outcome {
+            Ok(ReadLineOutcome::Line(line)) => {
+                let (cont, _) = shell.execute_line(&line);
+                if !cont {
+                    break;
+                }
+            }
+            Ok(ReadLineOutcome::Interrupted) => continue,
+            Ok(ReadLineOutcome::Eof) | Err(_) => break,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn run(shell: &mut ShellState, line: &str) -> (bool, i32, String, String) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let (cont, code) = shell.execute_line_with_io(line, &mut out, &mut err);
+        (
+            cont,
+            code,
+            String::from_utf8(out).expect("valid utf8 stdout"),
+            String::from_utf8(err).expect("valid utf8 stderr"),
+        )
+    }
+
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn path_resolution_handles_root_relative_dot_and_parent() {
+        let mut shell = ShellState::new();
+        assert_eq!(shell.resolve_path(None), "/");
+        assert_eq!(shell.resolve_path(Some("state")), "/state");
+        assert_eq!(
+            shell.resolve_path(Some("/layers/./load_sample")),
+            "/layers/load_sample"
+        );
+        assert_eq!(shell.resolve_path(Some("..")), "/");
+
+        let (_, code, _, _) = run(&mut shell, "cd state");
+        assert_eq!(code, 0);
+        assert_eq!(shell.cwd, "/state");
+        assert_eq!(shell.resolve_path(Some("healthy")), "/state/healthy");
+        assert_eq!(
+            shell.resolve_path(Some("../events/latest")),
+            "/events/latest"
+        );
+        assert_eq!(shell.resolve_path(Some("../../tmp/note")), "/tmp/note");
+    }
+
+    #[test]
+    fn navigation_ls_cd_cat_stat_tree_find_and_errors() {
+        let mut shell = ShellState::new();
+
+        let (_, code, out, err) = run(&mut shell, "ls");
+        assert_eq!(code, 0);
+        assert!(err.is_empty());
+        assert!(out.contains("state/"));
+        assert!(out.contains("generations/"));
+        assert!(out.contains("layers/"));
+        assert!(out.contains("events/"));
+        assert!(out.contains("proc/"));
+        assert!(out.contains("tmp/"));
+
+        let (_, code, _, err) = run(&mut shell, "ls /missing");
+        assert_eq!(code, 1);
+        assert!(err.contains("No such file or directory"));
+
+        let (_, code, _, err) = run(&mut shell, "cd /nope");
+        assert_eq!(code, 1);
+        assert!(err.contains("no such directory"));
+        assert_eq!(shell.cwd, "/");
+
+        let (_, code, _, err) = run(&mut shell, "cd /state/healthy");
+        assert_eq!(code, 1);
+        assert!(err.contains("not a directory"));
+
+        let (_, code, _, _) = run(&mut shell, "cd /state");
+        assert_eq!(code, 0);
+        let (_, code, out, _) = run(&mut shell, "cat healthy");
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "true");
+
+        let (_, code, out, _) = run(&mut shell, "stat /layers/load_sample");
+        assert_eq!(code, 0);
+        assert!(out.contains("layer=metabolic"));
+        assert!(out.contains("rollback=flush"));
+
+        let (_, code, out, _) = run(&mut shell, "tree /state");
+        assert_eq!(code, 0);
+        assert!(out.contains("├── node_id"));
+        assert!(out.contains("└── monotonic_counter"));
+
+        let (_, code, out, _) = run(&mut shell, "find /generations");
+        assert_eq!(code, 0);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "/generations",
+                "/generations/phase",
+                "/generations/committed_generation",
+                "/generations/trial_mode",
+            ]
+        );
+    }
+
+    #[test]
+    fn tmp_touch_write_cat_rm_and_reset_work_safely() {
+        let mut shell = ShellState::new();
+
+        let (_, code, _, _) = run(&mut shell, "touch /tmp/note");
+        assert_eq!(code, 0);
+        let (_, code, out, _) = run(&mut shell, "cat /tmp/note");
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "");
+
+        let (_, code, _, _) = run(&mut shell, "write /tmp/note hello kron world");
+        assert_eq!(code, 0);
+        let (_, code, out, _) = run(&mut shell, "cat /tmp/note");
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "hello kron world");
+
+        let (_, code, out, _) = run(&mut shell, "stat /tmp/note");
+        assert_eq!(code, 0);
+        assert!(out.contains("layer=scratch_tmp"));
+        assert!(out.contains("bytes=16"));
+
+        let (_, code, _, err) = run(&mut shell, "write /state/monotonic_counter 999");
+        assert_eq!(code, 1);
+        assert!(err.contains("read-only"));
+
+        let (_, code, _, err) = run(&mut shell, "rm /state/healthy");
+        assert_eq!(code, 1);
+        assert!(err.contains("protected or read-only"));
+
+        let (_, code, _, _) = run(&mut shell, "rm /tmp/note");
+        assert_eq!(code, 0);
+        let (_, code, _, err) = run(&mut shell, "cat /tmp/note");
+        assert_eq!(code, 1);
+        assert!(err.contains("No such entry"));
+
+        let (_, code, _, _) = run(&mut shell, "write /layers/load_sample 88");
+        assert_eq!(code, 0);
+        let (_, code, _, _) = run(&mut shell, "write /tmp/a 1");
+        assert_eq!(code, 0);
+
+        let (_, code, _, _) = run(&mut shell, "reset load_sample");
+        assert_eq!(code, 0);
+        let (_, code, out, _) = run(&mut shell, "cat /layers/load_sample");
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "none");
+        assert_eq!(shell.tmp.get("a").map(String::as_str), Some("1"));
+
+        let (_, code, _, _) = run(&mut shell, "reset /tmp");
+        assert_eq!(code, 0);
+        assert!(shell.tmp.is_empty());
+    }
+
+    #[test]
+    fn node_generation_events_and_history_commands_match_spec() {
+        let mut shell = ShellState::new();
+
+        let (_, code, out, _) = run(&mut shell, "tick 2");
+        assert_eq!(code, 0);
+        assert!(out.contains("counter=2"));
+
+        let (_, code, _, err) = run(&mut shell, "tick nope");
+        assert_eq!(code, 2);
+        assert!(err.contains("usage: tick"));
+
+        let (_, code, _, _) = run(&mut shell, "trial low-latency");
+        assert_eq!(code, 0);
+        let (_, code, _, err) = run(&mut shell, "trial second");
+        assert_eq!(code, 1);
+        assert!(err.contains("trial error"));
+
+        let (_, code, _, _) = run(&mut shell, "load 42");
+        assert_eq!(code, 0);
+        let (_, code, out, _) = run(&mut shell, "commit");
+        assert_eq!(code, 0);
+        assert!(out.contains("gen=1"));
+        assert!(out.contains("profile=profile-low-latency"));
+
+        let (_, code, out, _) = run(&mut shell, "cat /events/count");
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "5");
+
+        let (_, code, out, _) = run(&mut shell, "events drain");
+        assert_eq!(code, 0);
+        assert!(out.contains("TrialCommitted"));
+        let (_, code, out, _) = run(&mut shell, "cat /events/count");
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "0");
+
+        let (_, code, out, _) = run(&mut shell, "history");
+        assert_eq!(code, 0);
+        assert!(!out.contains("history"));
+        assert!(out.contains("1: tick 2"));
+
+        let (cont, code, _, _) = run(&mut shell, "exit");
+        assert!(!cont);
+        assert_eq!(code, 0);
+    }
+
+    #[test]
+    fn proc_sampling_parses_mock_loadavg_and_meminfo() {
+        let dir = unique_temp_dir("kron-proc-test");
+        std::fs::write(dir.join("loadavg"), "0.42 0.30 0.25 1/128 999\n").expect("write loadavg");
+        std::fs::write(
+            dir.join("meminfo"),
+            "MemTotal:       1000 kB\nMemFree:         200 kB\nMemAvailable:    250 kB\n",
+        )
+        .expect("write meminfo");
+
+        let mut shell = ShellState::with_proc_root(&dir);
+
+        let (_, code, out, _) = run(&mut shell, "sample-load");
+        assert_eq!(code, 0);
+        assert!(out.contains("load_sample=42"));
+        assert_eq!(shell.node.current_load(), Some(42));
+
+        let (_, code, out, _) = run(&mut shell, "sample-mem");
+        assert_eq!(code, 0);
+        assert!(out.contains("load_sample=75%"));
+        assert_eq!(shell.node.current_load(), Some(75));
+
+        let (_, code, out, _) = run(&mut shell, "cat /proc/loadavg");
+        assert_eq!(code, 0);
+        assert!(out.starts_with("0.42 0.30"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn line_buffer_history_navigation_preserves_draft_and_bounds() {
+        let history = vec!["pwd".to_string(), "cd /state".to_string(), "ls".to_string()];
+        let mut buf = LineBuffer::new();
+        for ch in "st".chars() {
+            buf.insert_char(ch);
+        }
+
+        assert!(buf.history_up(&history));
+        assert_eq!(buf.as_string(), "ls");
+
+        assert!(buf.history_up(&history));
+        assert_eq!(buf.as_string(), "cd /state");
+
+        assert!(buf.history_up(&history));
+        assert_eq!(buf.as_string(), "pwd");
+
+        // At oldest entry: further Up does nothing
+        assert!(!buf.history_up(&history));
+        assert_eq!(buf.as_string(), "pwd");
+
+        assert!(buf.history_down(&history));
+        assert_eq!(buf.as_string(), "cd /state");
+
+        assert!(buf.history_down(&history));
+        assert_eq!(buf.as_string(), "ls");
+
+        // Past newest entry: restores draft
+        assert!(buf.history_down(&history));
+        assert_eq!(buf.as_string(), "st");
+
+        // Further Down does nothing
+        assert!(!buf.history_down(&history));
+        assert_eq!(buf.as_string(), "st");
+    }
+
+    #[test]
+    fn line_buffer_cursor_and_editing_operations() {
+        let mut buf = LineBuffer::new();
+        assert!(!buf.backspace());
+
+        for ch in "abc".chars() {
+            buf.insert_char(ch);
+        }
+        assert!(buf.move_left());
+        buf.insert_char('X');
+        assert_eq!(buf.as_string(), "abXc");
+        assert_eq!(buf.cursor, 3);
+
+        assert!(buf.backspace());
+        assert_eq!(buf.as_string(), "abc");
+        assert!(buf.move_home());
+        assert!(buf.delete());
+        assert_eq!(buf.as_string(), "bc");
+        assert!(buf.move_end());
+        assert!(!buf.move_right());
+    }
+
+    #[test]
+    fn key_decoder_recognizes_arrows_controls_and_utf8() {
+        let bytes = b"\x1B[A\x1B[B\x1B[C\x1B[D\x1BOB\x03\x04\x0C\x7F\r";
+        let mut cursor = Cursor::new(&bytes[..]);
+        let mut keys = Vec::new();
+        while let Some(k) = read_key_event(&mut cursor).expect("decode key") {
+            keys.push(k);
+        }
+        assert_eq!(
+            keys,
+            vec![
+                KeyEvent::Up,
+                KeyEvent::Down,
+                KeyEvent::Right,
+                KeyEvent::Left,
+                KeyEvent::Down,
+                KeyEvent::CtrlC,
+                KeyEvent::CtrlD,
+                KeyEvent::CtrlL,
+                KeyEvent::Backspace,
+                KeyEvent::Enter,
+            ]
+        );
+
+        let utf8 = "あ".as_bytes();
+        let mut cursor = Cursor::new(utf8);
+        assert_eq!(
+            read_key_event(&mut cursor).expect("decode utf8"),
+            Some(KeyEvent::Char('あ'))
+        );
+    }
+}
