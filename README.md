@@ -1,5 +1,19 @@
 # KRON
 
+```bash
+
+      ░░░░██████████░░░░
+    ░░██▒▒▒▒▒▒▒▒▒▒▒▒██░░
+  ░░██▒▒██▒▒▒▒▒▒▒▒██▒▒██░░         _
+  ██▒▒▒▒▒▒██▒▒▒▒██▒▒▒▒▒▒██      | | ___ __ ___  _ __
+  ██▒▒▒▒▒▒▒▒████▒▒▒▒▒▒▒▒██      | |/ / '__/ _ \| '_ \
+  ██▒▒▒▒▒▒██▒▒▒▒██▒▒▒▒▒▒██      |   <| | | (_) | | | |
+  ░░██▒▒██▒▒▒▒▒▒▒▒██▒▒██░░      |_|\_\_|  \___/|_| |_|
+    ░░██▒▒▒▒▒▒▒▒▒▒▒▒██░░
+      ░░░░██████████░░░░
+
+```
+
 > **Rust + Linux Kernel Node OS & Autonomous Distributed Substrate**  
 > Built in 15–30 minute timeboxed iterations — incremental, verifiable, and non-regressive.
 
@@ -42,13 +56,21 @@ kron/
 ├── .vscode/
 ├── core/               # `kron_core`: Pure node state, 3-layer boundary, events, peers & autonomy
 ├── cli/                # `cli`: Virtual-FS REPL / single-shot CLI, /proc sampling, raw TTY input
-├── docs/               # Architecture, PoC plan, environment, and `command.md` spec
+├── docs/               # Architecture, FHS VFS, boot/UI, PoC plan, CLI & extension specs
 ├── infra/
 ├── tools/
 ├── Cargo.toml
 ├── rust-toolchain.toml
 └── README.md
 ```
+
+Key design specs in `docs/`:
+* [`docs/architecture.md`](docs/architecture.md) — Module layout, layered dependencies, and release package architecture
+* [`docs/filesystem.md`](docs/filesystem.md) — Debian / FHS-aligned virtual filesystem hierarchy
+* [`docs/boot-and-ui.md`](docs/boot-and-ui.md) — Minimal boot stages, core services, and UI entry state model
+* [`docs/command.md`](docs/command.md) — CLI / REPL commands, FHS paths, error/exit conventions, and keybindings
+* [`docs/extensions.md`](docs/extensions.md) — Boundary contracts for workers/local AI, peer links, ledger, and boot/UI
+* [`docs/poc.md`](docs/poc.md) — PoC progress and post-quota iteration steps
 
 ---
 
@@ -57,8 +79,9 @@ kron/
 | Status | Scope | Details |
 | :--- | :--- | :--- |
 | **Implemented & Tested** | **`kron_core` ([core/src/lib.rs](core/src/lib.rs))** | `Stable` / `Trial` / `Rollback` FSM, 3-layer boundary (`GenerationBound`, `Metabolic`, `IrreversibleCounter`, `IrreversibleSecret`), bounded event ring buffer + kind/limit queries, `PeerState` / `PeerClusterSummary` staleness tracking, deterministic `AutonomyPolicy` / `evaluate_autonomy` / `step_autonomy` (17 unit tests) |
-| **Implemented & Tested** | **`cli` ([cli/src/main.rs](cli/src/main.rs))** | Virtual FS (`/`, `/state`, `/generations`, `/layers`, `/events`, `/proc`, `/peers`, `/tmp`), navigation/file/node/cluster commands ([docs/command.md](docs/command.md)), `/proc/loadavg` & `/proc/meminfo` sampling, raw Linux TTY line editing with non-TTY fallback (12 unit tests) |
-| **Upcoming PoC Steps** | **Runtime & Distribution** | Actual 2-node network transport, isolated worker / local AI inference hookup, append-only hash-chain ledger verification, fault injection, and minimal Linux boot / GUI entry |
+| **Implemented & Tested** | **`cli` ([cli/src/main.rs](cli/src/main.rs))** | Virtual FS navigation/file/node/cluster commands ([docs/command.md](docs/command.md)), `/proc/loadavg` & `/proc/meminfo` sampling, raw Linux TTY line editing with non-TTY fallback (12 unit tests) |
+| **Specs Ready / Implementation Paused** | **FHS VFS, Boot/UI & Extensions** | Design specs consolidated in `docs/` (`filesystem.md`, `boot-and-ui.md`, `command.md`, `extensions.md`, `architecture.md`, `poc.md`); implementation resumes in micro-iterations once API quota recovers |
+| **Upcoming PoC Steps** | **Runtime & Distribution** | FHS path migration, boot/service/UI entry state model, actual 2-node network transport, isolated worker / local AI inference hookup, append-only hash-chain ledger verification, and fault injection |
 
 ---
 
