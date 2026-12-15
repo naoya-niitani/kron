@@ -1,10 +1,18 @@
-node_modules/
-target/
-dist/
+# Version control & editor metadata
 .git/
-.husky/
+.gitignore
+.gitattributes
+.editorconfig
 .vscode/
 .devcontainer/
+
+# Build artifacts & temporary directories
+target/
+tmp/
+models/
 *.log
-repomix-output.txt
-repomix.config.json
+
+# Documentation & local notes
+docs/
+README.md
+LICENSE

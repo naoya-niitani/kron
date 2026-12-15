@@ -1,9 +1,0 @@
-node_modules
-dist
-target
-pnpm-lock.yaml
-Cargo.lock
-*.rs.bk
-.clasp.json
-.clasprc.json
-.DS_Store

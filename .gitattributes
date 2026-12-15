@@ -1,0 +1,31 @@
+# Normalize line endings to LF across text files
+* text=auto eol=lf
+
+# Explicit text types
+*.rs text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.dockerfile text eol=lf
+Dockerfile text eol=lf
+
+# Binary & disk image artifacts
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.tar binary
+*.gz binary
+*.xz binary
+*.zst binary
+*.bin binary
+*.img binary
+*.qcow2 binary
+*.iso binary

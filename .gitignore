@@ -1,36 +1,28 @@
-# Node & pnpm
-node_modules/
-npm-debug.log
-pnpm-debug.log
-.pnpm-store/
-
-# Build Outputs
-dist/
-
-# Rust & WASM
-target/
+# Rust build artifacts & lockfile overrides
+/target/
 **/*.rs.bk
+*.pdb
 
-# Google Apps Script / Clasp
-.clasp.json
-.clasprc.json
-
-# OS / Editor
-.DS_Store
-.vscode/*
-!.vscode/settings.json
-!.vscode/extensions.json
-!.vscode/launch.json
-!.vscode/tasks.json
-.idea/
-*.sublime-project
-*.sublime-workspace
-*.log
-
-# Repomix
-repomix-output.**
-
-# Misc
+# Environment & local secrets
 .env
-*.bak
-*.tmp
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# OS & editor temporary files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Local scratch / test output / model weights
+/tmp/
+/models/
+*.img
+*.qcow2
+*.iso

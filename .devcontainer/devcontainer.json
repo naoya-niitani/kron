@@ -1,22 +1,39 @@
 {
-  "name": "Kron OS",
-  "dockerComposeFile": "../docker-compose.yml",
-  "service": "kron",
-  "workspaceFolder": "/var/www/kron",
+  "name": "kron-node",
+  "build": {
+    "dockerfile": "../infra/docker/node/Dockerfile",
+    "context": ".."
+  },
+  "workspaceFolder": "/workspace",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind,consistency=cached",
+  "mounts": [
+    "source=kron-vscode-server,target=/root/.vscode-server,type=volume",
+    "source=kron-antigravity-server,target=/root/.antigravity-server,type=volume",
+    "source=kron-cargo-cache,target=/usr/local/cargo/registry,type=volume",
+    "source=kron-cargo-git,target=/usr/local/cargo/git,type=volume",
+    "source=kron-cargo-target,target=/var/cache/cargo-target,type=volume"
+  ],
+  "runArgs": [
+    "--init",
+    "--name=kron-node",
+    "--hostname=kron-node"
+  ],
+  "remoteEnv": {
+    "CARGO_TERM_COLOR": "always",
+    "CARGO_TARGET_DIR": "/var/cache/cargo-target"
+  },
   "customizations": {
     "vscode": {
       "extensions": [
+        "google.google-antigravity",
         "rust-lang.rust-analyzer",
-        "esbenp.prettier-vscode",
-        "dbaeumer.vscode-eslint",
-        "editorconfig.editorconfig",
-        "tamasfe.even-better-toml",
-        "ms-azuretools.vscode-docker",
         "vadimcn.vscode-lldb",
-        "ms-vscode.wasm-dwarf-debugging",
-        "eamodio.gitlens"
+        "tamasfe.even-better-toml",
+        "EditorConfig.EditorConfig",
+        "ms-azuretools.vscode-docker",
+        "ms-vscode-remote.remote-containers"
       ]
     }
   },
-  "postCreateCommand": "pnpm install"
+  "postCreateCommand": "rustc --version && cargo --version"
 }

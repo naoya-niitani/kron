@@ -1,33 +1,8 @@
 [workspace]
 resolver = "2"
-members = [
-  "kernel/sys",
-  "kernel/fs",
-  "kernel/shell",
-  "kernel/bin",
-  "kernel/driver",
-]
+members = ["core", "cli"]
 
-# --------------------------------
-# 本番ビルド (GAS配信用: サイズ最小化)
-# --------------------------------
-[profile.release]
-opt-level = 'z'   # サイズ縮小を優先
-lto = true        # リンク時最適化
-codegen-units = 1 # バイナリサイズを極小化
-panic = 'abort'   # panic時にアボート
-strip = true      # シンボル削除
-
-# --------------------------------
-# ローカル開発・デバッグ用 (ビルド速度とデバッグ情報優先)
-# --------------------------------
-[profile.dev]
-opt-level = 0
-debug = true  # ブラウザの開発者ツールでWASMのデバッグを可能にする
-
-# --------------------------------
-# ワークスペース共通の依存関係 (バージョンの一元管理)
-# --------------------------------
-[workspace.dependencies]
-wasm-bindgen = "0.2"
-wasm-bindgen-test = "0.3"
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"

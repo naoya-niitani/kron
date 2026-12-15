@@ -1,13 +1,11 @@
 {
   "recommendations": [
+    "google.google-antigravity",
     "rust-lang.rust-analyzer",
-    "esbenp.prettier-vscode",
-    "dbaeumer.vscode-eslint",
-    "editorconfig.editorconfig",
-    "tamasfe.even-better-toml",
-    "ms-azuretools.vscode-docker",
     "vadimcn.vscode-lldb",
-    "ms-vscode.wasm-dwarf-debugging",
-    "eamodio.gitlens"
+    "tamasfe.even-better-toml",
+    "EditorConfig.EditorConfig",
+    "ms-azuretools.vscode-docker",
+    "ms-vscode-remote.remote-containers"
   ]
 }
