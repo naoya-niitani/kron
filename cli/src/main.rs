@@ -226,12 +226,13 @@ impl ShellState {
             .map(|v| v.to_string())
             .unwrap_or_else(|| "none".to_string());
         format!(
-            "{} healthy={} gen={} load={} last_seq={} stale={}",
+            "{} healthy={} gen={} load={} last_seq={} age={} stale={}",
             peer.peer_id,
             peer.healthy,
             peer.committed_generation,
             load,
             peer.last_seen_seq,
+            peer.staleness(current_seq),
             peer.is_stale(current_seq, stale_window)
         )
     }
@@ -1032,11 +1033,26 @@ impl ShellState {
                 if peers.is_empty() {
                     return Ok("(no peers registered)".to_string());
                 }
-                Ok(peers
+                let summary = self.node.summarize_peers(default_window);
+                let mut lines: Vec<String> = peers
                     .iter()
                     .map(|p| Self::format_peer_summary(p, current_seq, default_window))
-                    .collect::<Vec<_>>()
-                    .join("\n"))
+                    .collect();
+                let lowest = summary
+                    .lowest_load_healthy_peer
+                    .as_ref()
+                    .map(|p| p.peer_id.as_str())
+                    .unwrap_or("none");
+                lines.push(format!(
+                    "summary: total={} active={} healthy={} unhealthy={} stale={} lowest_load_healthy={}",
+                    summary.total,
+                    summary.active,
+                    summary.healthy_active,
+                    summary.unhealthy_active,
+                    summary.stale,
+                    lowest
+                ));
+                Ok(lines.join("\n"))
             }
             ["stale"] => self.format_stale_peers(current_seq, default_window),
             ["stale", raw_win] => {
@@ -1201,6 +1217,12 @@ impl ShellState {
         } else {
             self.node.evaluate_autonomy(policy)
         };
+        let peer_summary = self.node.summarize_peers(policy.peer_stale_window);
+        let spare_id = self
+            .node
+            .lowest_load_healthy_peer(policy.peer_stale_window, policy.offload_load_threshold)
+            .map(|p| p.peer_id)
+            .unwrap_or_else(|| "none".to_string());
 
         let action_desc = match &decision.action {
             AutonomyAction::BeginTrial { mode } => format!("BeginTrial({mode})"),
@@ -1212,14 +1234,16 @@ impl ShellState {
             .unwrap_or_else(|| "none".to_string());
 
         let mut summary = format!(
-            "action={action_desc} reason=\"{}\" phase={:?} healthy={} load={} peers={} (healthy={}, stale={}) seq={}",
+            "action={action_desc} reason=\"{}\" phase={:?} healthy={} load={} peers={} (healthy={}, unhealthy={}, stale={}, spare={}) seq={}",
             decision.reason,
             decision.phase,
             decision.healthy,
             load,
             decision.peer_count,
             decision.healthy_peer_count,
+            peer_summary.unhealthy_active,
             decision.stale_peer_count,
+            spare_id,
             decision.seq
         );
 
@@ -2516,5 +2540,93 @@ mod tests {
             );
             assert!(!err.is_empty());
         }
+    }
+
+    #[test]
+    fn multi_peer_continuous_scenario_with_rollback_retry_and_events() {
+        let mut shell = ShellState::new();
+
+        // Register mixed peers: peer-a (healthy, 35), peer-b (healthy, 10), peer-c (unhealthy, 5)
+        run(&mut shell, "peer-update peer-a true 0 35");
+        run(&mut shell, "peer-update peer-b true 0 10");
+        run(&mut shell, "peer-update peer-c false 0 5");
+
+        let (_, code, out, _) = run(&mut shell, "peers");
+        assert_eq!(code, 0);
+        assert!(out.contains(
+            "summary: total=3 active=3 healthy=2 unhealthy=1 stale=0 lowest_load_healthy=peer-b"
+        ));
+
+        // Overload selects lowest-load healthy peer-b
+        run(&mut shell, "load 90");
+        let (_, code, out, _) = run(&mut shell, "autonomy eval");
+        assert_eq!(code, 0);
+        assert!(out.contains("action=BeginTrial(offload-peer-b)"));
+        assert!(out.contains("spare=peer-b"));
+
+        let (_, code, out, _) = run(&mut shell, "autonomy step");
+        assert_eq!(code, 0);
+        assert!(out.contains("phase=Trial"));
+
+        // Sustained load spike during trial -> RollbackTrial
+        run(&mut shell, "load 96");
+        let (_, code, out, _) = run(&mut shell, "autonomy step");
+        assert_eq!(code, 0);
+        assert!(out.contains("action=RollbackTrial"));
+        assert!(out.contains("phase=Stable gen=0 profile=profile-default"));
+        let (_, code, out, _) = run(&mut shell, "cat /layers/load_sample");
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "none");
+
+        // Advance ticks so peer-b and peer-c go stale, refresh peer-a
+        run(&mut shell, "tick 6");
+        run(&mut shell, "peer-update peer-a true 0 25");
+
+        let (_, code, out, _) = run(&mut shell, "peers stale");
+        assert_eq!(code, 0);
+        assert!(out.contains("peer-b"));
+        assert!(out.contains("peer-c"));
+        assert!(!out.contains("peer-a"));
+
+        // Re-overload now offloads to peer-a, then stabilizes and commits
+        run(&mut shell, "load 88");
+        let (_, code, out, _) = run(&mut shell, "autonomy step");
+        assert_eq!(code, 0);
+        assert!(out.contains("action=BeginTrial(offload-peer-a)"));
+
+        run(&mut shell, "load 18");
+        let (_, code, out, _) = run(&mut shell, "autonomy step");
+        assert_eq!(code, 0);
+        assert!(out.contains("action=CommitTrial"));
+        assert!(out.contains("phase=Stable gen=1 profile=profile-offload-peer-a"));
+
+        // If all peers become stale and local node overloads -> overload-brake fallback
+        run(&mut shell, "tick 6");
+        run(&mut shell, "load 91");
+        let (_, code, out, _) = run(&mut shell, "autonomy eval");
+        assert_eq!(code, 0);
+        assert!(out.contains("action=BeginTrial(overload-brake)"));
+        assert!(out.contains("spare=none"));
+
+        // Verify filtered event history consistency
+        let (_, code, out, _) = run(&mut shell, "events --kind rollback");
+        assert_eq!(code, 0);
+        assert_eq!(out.lines().count(), 1);
+
+        let (_, code, out, _) = run(&mut shell, "events --kind commit");
+        assert_eq!(code, 0);
+        assert_eq!(out.lines().count(), 1);
+
+        let (_, code, out, _) = run(&mut shell, "events --kind peer");
+        assert_eq!(code, 0);
+        assert_eq!(out.lines().count(), 4);
+
+        let (_, code, out, _) = run(&mut shell, "events --kind autonomy");
+        assert_eq!(code, 0);
+        assert_eq!(out.lines().count(), 4);
+
+        let (_, code, out, _) = run(&mut shell, "cat /state/autonomy");
+        assert_eq!(code, 0);
+        assert!(out.contains("BeginTrial"));
     }
 }

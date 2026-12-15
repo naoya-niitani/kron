@@ -193,6 +193,16 @@ impl AutonomyAction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerClusterSummary {
+    pub total: usize,
+    pub active: usize,
+    pub healthy_active: usize,
+    pub unhealthy_active: usize,
+    pub stale: usize,
+    pub lowest_load_healthy_peer: Option<PeerState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AutonomyDecision {
     pub seq: u64,
     pub phase: GenerationPhase,
@@ -495,36 +505,59 @@ impl NodeCore {
             .collect()
     }
 
+    pub fn summarize_peers(&self, max_staleness: u64) -> PeerClusterSummary {
+        let seq = self.monotonic_counter.value();
+        let mut active = 0usize;
+        let mut healthy_active = 0usize;
+        let mut unhealthy_active = 0usize;
+        let mut stale = 0usize;
+        let mut best_peer: Option<&PeerState> = None;
+
+        for peer in self.peers.values() {
+            if peer.is_stale(seq, max_staleness) {
+                stale += 1;
+                continue;
+            }
+            active += 1;
+            if peer.healthy {
+                healthy_active += 1;
+                if let Some(load) = peer.load_sample {
+                    let is_better = best_peer
+                        .and_then(|b| b.load_sample)
+                        .is_none_or(|best_load| load < best_load);
+                    if is_better {
+                        best_peer = Some(peer);
+                    }
+                }
+            } else {
+                unhealthy_active += 1;
+            }
+        }
+
+        PeerClusterSummary {
+            total: self.peers.len(),
+            active,
+            healthy_active,
+            unhealthy_active,
+            stale,
+            lowest_load_healthy_peer: best_peer.cloned(),
+        }
+    }
+
+    pub fn lowest_load_healthy_peer(&self, max_staleness: u64, max_load: u32) -> Option<PeerState> {
+        self.summarize_peers(max_staleness)
+            .lowest_load_healthy_peer
+            .filter(|peer| peer.load_sample.is_some_and(|load| load <= max_load))
+    }
+
     pub fn evaluate_autonomy(&self, policy: AutonomyPolicy) -> AutonomyDecision {
         let seq = self.monotonic_counter.value();
         let local_load = self.current_load();
-        let peer_count = self.peers.len();
-
-        let mut healthy_peer_count = 0usize;
-        let mut stale_peer_count = 0usize;
-        let mut active_peer_count = 0usize;
-        let mut unhealthy_active_count = 0usize;
-        let mut spare_peer: Option<&PeerState> = None;
-
-        for peer in self.peers.values() {
-            if peer.is_stale(seq, policy.peer_stale_window) {
-                stale_peer_count += 1;
-                continue;
-            }
-            active_peer_count += 1;
-            if peer.healthy {
-                healthy_peer_count += 1;
-                if spare_peer.is_none()
-                    && peer
-                        .load_sample
-                        .is_some_and(|load| load <= policy.offload_load_threshold)
-                {
-                    spare_peer = Some(peer);
-                }
-            } else {
-                unhealthy_active_count += 1;
-            }
-        }
+        let summary = self.summarize_peers(policy.peer_stale_window);
+        let spare_peer = summary.lowest_load_healthy_peer.as_ref().filter(|peer| {
+            peer.load_sample
+                .is_some_and(|load| load <= policy.offload_load_threshold)
+        });
 
         let (action, reason) = match self.phase {
             GenerationPhase::Trial => {
@@ -538,7 +571,7 @@ impl NodeCore {
                         AutonomyAction::RollbackTrial,
                         "local load exceeds overload threshold during trial".to_string(),
                     )
-                } else if active_peer_count > 0 && unhealthy_active_count == active_peer_count {
+                } else if summary.active > 0 && summary.unhealthy_active == summary.active {
                     (
                         AutonomyAction::RollbackTrial,
                         "all active peers unhealthy during trial".to_string(),
@@ -570,8 +603,9 @@ impl NodeCore {
                                 mode: format!("offload-{}", peer.peer_id),
                             },
                             format!(
-                                "local overload with healthy spare peer '{}' available",
-                                peer.peer_id
+                                "local overload with healthy spare peer '{}' (load={}) available",
+                                peer.peer_id,
+                                peer.load_sample.unwrap_or(0)
                             ),
                         )
                     } else {
@@ -583,9 +617,10 @@ impl NodeCore {
                                 .to_string(),
                         )
                     }
-                } else if unhealthy_active_count > 0 || stale_peer_count > 0 {
+                } else if summary.unhealthy_active > 0 || summary.stale > 0 {
                     let msg = format!(
-                        "{unhealthy_active_count} unhealthy and {stale_peer_count} stale peer(s)"
+                        "{} unhealthy and {} stale peer(s)",
+                        summary.unhealthy_active, summary.stale
                     );
                     (
                         AutonomyAction::AttentionRequired {
@@ -607,9 +642,9 @@ impl NodeCore {
             phase: self.phase,
             healthy: self.healthy,
             local_load,
-            peer_count,
-            healthy_peer_count,
-            stale_peer_count,
+            peer_count: summary.total,
+            healthy_peer_count: summary.healthy_active,
+            stale_peer_count: summary.stale,
             action,
             reason,
         }
@@ -1206,5 +1241,136 @@ mod tests {
             d_unhealthy.action,
             AutonomyAction::AttentionRequired { .. }
         ));
+    }
+
+    #[test]
+    fn multi_peer_summary_picks_lowest_load_healthy_peer_and_handles_mixed_cluster() {
+        let policy = AutonomyPolicy {
+            overload_threshold: 80,
+            peer_stale_window: 3,
+            offload_load_threshold: 40,
+        };
+        let mut core = NodeCore::new("kron-node");
+
+        // peer-a: healthy, load 35; peer-b: unhealthy, load 5; peer-c: healthy, load 12
+        core.observe_peer("peer-a", true, 1, Some(35)).expect("a");
+        core.observe_peer("peer-b", false, 1, Some(5)).expect("b");
+        core.observe_peer("peer-c", true, 1, Some(12)).expect("c");
+        core.observe_peer("peer-d", true, 1, None).expect("d");
+
+        let summary = core.summarize_peers(policy.peer_stale_window);
+        assert_eq!(summary.total, 4);
+        assert_eq!(summary.active, 4);
+        assert_eq!(summary.healthy_active, 3);
+        assert_eq!(summary.unhealthy_active, 1);
+        assert_eq!(summary.stale, 0);
+        assert_eq!(
+            summary
+                .lowest_load_healthy_peer
+                .as_ref()
+                .map(|p| p.peer_id.as_str()),
+            Some("peer-c")
+        );
+
+        // Local overload picks lowest-load healthy peer-c
+        core.record_load(90);
+        let decision = core.evaluate_autonomy(policy);
+        assert_eq!(
+            decision.action,
+            AutonomyAction::BeginTrial {
+                mode: "offload-peer-c".to_string()
+            }
+        );
+
+        // Advance ticks so peer-c becomes stale while peer-a is refreshed
+        core.advance();
+        core.advance();
+        core.advance();
+        core.advance();
+        core.observe_peer("peer-a", true, 1, Some(30))
+            .expect("refresh a");
+
+        let summary2 = core.summarize_peers(policy.peer_stale_window);
+        assert_eq!(summary2.stale, 3);
+        assert_eq!(summary2.active, 1);
+        assert_eq!(
+            core.lowest_load_healthy_peer(policy.peer_stale_window, policy.offload_load_threshold)
+                .map(|p| p.peer_id),
+            Some("peer-a".to_string())
+        );
+        assert_eq!(
+            core.evaluate_autonomy(policy).action,
+            AutonomyAction::BeginTrial {
+                mode: "offload-peer-a".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn continuous_trial_rollback_retry_commit_scenario_preserves_all_invariants() {
+        let policy = AutonomyPolicy {
+            overload_threshold: 80,
+            peer_stale_window: 5,
+            offload_load_threshold: 40,
+        };
+        let mut core = NodeCore::with_event_capacity("kron-node", 8);
+        let initial_secret = core.status().secret_fingerprint;
+
+        core.observe_peer("peer-1", true, 0, Some(15))
+            .expect("peer-1");
+        core.observe_peer("peer-2", true, 0, Some(28))
+            .expect("peer-2");
+
+        // 1. Overload -> BeginTrial(offload-peer-1)
+        core.record_load(88);
+        let d1 = core.step_autonomy(policy).expect("begin trial 1");
+        assert_eq!(
+            d1.action,
+            AutonomyAction::BeginTrial {
+                mode: "offload-peer-1".to_string()
+            }
+        );
+        assert_eq!(core.status().phase, GenerationPhase::Trial);
+
+        // 2. Sustained spike -> RollbackTrial (flushes load, preserves profile-default, advances counter)
+        core.record_load(95);
+        let d2 = core.step_autonomy(policy).expect("rollback trial 1");
+        assert_eq!(d2.action, AutonomyAction::RollbackTrial);
+        let st_after_rb = core.status();
+        assert_eq!(st_after_rb.phase, GenerationPhase::Stable);
+        assert_eq!(st_after_rb.committed_generation, 0);
+        assert_eq!(st_after_rb.profile, "profile-default");
+        assert_eq!(core.current_load(), None);
+        assert_eq!(st_after_rb.secret_fingerprint, initial_secret);
+
+        // 3. Re-overload with peer-1 degraded -> BeginTrial(offload-peer-2) -> stabilize -> CommitTrial
+        core.observe_peer("peer-1", false, 0, Some(90))
+            .expect("peer-1 unhealthy");
+        core.record_load(85);
+        let d3 = core.step_autonomy(policy).expect("begin trial 2");
+        assert_eq!(
+            d3.action,
+            AutonomyAction::BeginTrial {
+                mode: "offload-peer-2".to_string()
+            }
+        );
+        assert_eq!(core.status().phase, GenerationPhase::Trial);
+
+        core.record_load(22);
+        let d4 = core.step_autonomy(policy).expect("commit trial 2");
+        assert_eq!(d4.action, AutonomyAction::CommitTrial);
+
+        let final_st = core.status();
+        assert_eq!(final_st.phase, GenerationPhase::Stable);
+        assert_eq!(final_st.committed_generation, 1);
+        assert_eq!(final_st.profile, "profile-offload-peer-2");
+        assert_eq!(final_st.secret_fingerprint, initial_secret);
+        assert!(final_st.monotonic_counter > st_after_rb.monotonic_counter);
+
+        // Ring buffer capacity=8 dropped older events, remaining seqs are monotonic
+        assert_eq!(core.event_count(), 8);
+        assert!(core.dropped_events() > 0);
+        let events = core.events();
+        assert!(events.windows(2).all(|w| w[0].seq <= w[1].seq));
     }
 }
