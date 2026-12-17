@@ -11,13 +11,12 @@ INITRAMFS_WORK="/tmp/kron-initramfs"
 
 mkdir -p "${TARBALL_DIR}" "${KERNEL_BASE}" "${OUT_DIR}" "${ARTIFACTS_DIR}"
 
-# 引数指定がなければ tarballs/ 配下の *.tar.xz を自動検出
 TARBALL="${1:-}"
 if [[ -z "${TARBALL}" ]]; then
   mapfile -t candidates < <(find "${TARBALL_DIR}" -maxdepth 1 -name '*.tar.xz' | sort)
   if [[ "${#candidates[@]}" -eq 0 ]]; then
     echo "ERROR: No .tar.xz kernel archive found in ${TARBALL_DIR}" >&2
-    echo "Place linux-*.tar.xz in ${TARBALL_DIR}/ and run $0 again." >&2
+    echo "Place a linux-*.tar.xz archive in ${TARBALL_DIR}/ or pass its path as arg 1." >&2
     exit 1
   fi
   TARBALL="${candidates[0]}"
@@ -50,11 +49,20 @@ sudo apt-get install -y \
   build-essential flex bison bc libssl-dev libelf-dev libncurses-dev \
   busybox-static cpio gzip
 
-echo "[3/4] Building kernel bzImage..."
+echo "[3/4] Extracting kernel source and building bzImage..."
 ARCHIVE_NAME="$(basename "${TARBALL}")"
 SRC_DIR="${KERNEL_BASE}/${ARCHIVE_NAME%.tar.xz}"
+
 if [[ ! -d "${SRC_DIR}" ]]; then
   tar -xf "${TARBALL}" -C "${KERNEL_BASE}"
+fi
+
+# 万が一アーカイブ内のトップディレクトリ名が拡張子除去名と異なる場合に備える
+if [[ ! -f "${SRC_DIR}/Makefile" ]]; then
+  detected_dir="$(find "${KERNEL_BASE}" -maxdepth 1 -mindepth 1 -type d ! -name 'out' -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)"
+  if [[ -n "${detected_dir}" && -f "${detected_dir}/Makefile" ]]; then
+    SRC_DIR="${detected_dir}"
+  fi
 fi
 
 make -C "${SRC_DIR}" O="${OUT_DIR}" defconfig
@@ -68,7 +76,6 @@ mkdir -p "${INITRAMFS_WORK}"/{bin,sbin,etc,proc,sys,dev,mnt}
 cp "${BUSYBOX_BIN}" "${INITRAMFS_WORK}/bin/busybox"
 ln -sf /bin/busybox "${INITRAMFS_WORK}/bin/sh"
 
-# 主要アプレットのリンクをまとめて作成
 for applet in mount umount ls cat echo mkdir cp mv rm ps dmesg uname chroot sleep; do
   if "${BUSYBOX_BIN}" --list 2>/dev/null | grep -qx "${applet}"; then
     ln -sf /bin/busybox "${INITRAMFS_WORK}/bin/${applet}"
