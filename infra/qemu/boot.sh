@@ -4,7 +4,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-# 任意でローカル設定ファイルを読み込む（存在すれば）
 if [[ -f "${SCRIPT_DIR}/env.local.sh" ]]; then
   # shellcheck disable=SC1091
   source "${SCRIPT_DIR}/env.local.sh"
@@ -20,12 +19,11 @@ SMP_CPUS="${SMP_CPUS:-2}"
 KERNEL_CMDLINE="${KERNEL_CMDLINE:-console=ttyS0 earlyprintk=serial rdinit=/init}"
 
 if [[ ! -f "${KERNEL_IMG}" ]]; then
-  echo "Kernel image not found: ${KERNEL_IMG}" >&2
-  echo "Set KERNEL_IMG=/path/to/kernel or place it under ${SCRIPT_DIR}/artifacts/." >&2
+  echo "ERROR: Kernel image not found: ${KERNEL_IMG}" >&2
+  echo "Run ${REPO_ROOT}/infra/setup.sh first." >&2
   exit 1
 fi
 
-# /dev/kvm が読み書き可能なら kvm 優先、不可なら tcg にフォールバック
 if [[ -r /dev/kvm && -w /dev/kvm ]]; then
   ACCEL="kvm:tcg"
 else
@@ -57,4 +55,5 @@ if [[ -d "${SHARE_DIR}" ]]; then
   )
 fi
 
+echo "Booting kernel=${KERNEL_IMG} accel=${ACCEL} (exit: Ctrl+A then x)"
 exec "${QEMU_BIN}" "${ARGS[@]}"

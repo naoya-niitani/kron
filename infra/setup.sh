@@ -2,48 +2,57 @@
 set -euo pipefail
 
 INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARBALL="${1:-${INFRA_DIR}/tarballs/linux-7.3.9.tar.xz}"
+TARBALL_DIR="${INFRA_DIR}/tarballs"
 KERNEL_BASE="${INFRA_DIR}/kernel"
 OUT_DIR="${KERNEL_BASE}/out"
-ARTIFACTS_DIR="${INFRA_DIR}/qemu/artifacts"
 QEMU_DIR="${INFRA_DIR}/qemu"
+ARTIFACTS_DIR="${QEMU_DIR}/artifacts"
 INITRAMFS_WORK="/tmp/kron-initramfs"
 
+mkdir -p "${TARBALL_DIR}" "${KERNEL_BASE}" "${OUT_DIR}" "${ARTIFACTS_DIR}"
+
+# 引数指定がなければ tarballs/ 配下の *.tar.xz を自動検出
+TARBALL="${1:-}"
+if [[ -z "${TARBALL}" ]]; then
+  mapfile -t candidates < <(find "${TARBALL_DIR}" -maxdepth 1 -name '*.tar.xz' | sort)
+  if [[ "${#candidates[@]}" -eq 0 ]]; then
+    echo "ERROR: No .tar.xz kernel archive found in ${TARBALL_DIR}" >&2
+    echo "Place linux-*.tar.xz in ${TARBALL_DIR}/ and run $0 again." >&2
+    exit 1
+  fi
+  TARBALL="${candidates[0]}"
+fi
+
 if [[ ! -f "${TARBALL}" ]]; then
-  echo "ERROR: Kernel tarball not found: ${TARBALL}" >&2
-  echo "Place linux-7.3.9.tar.xz under ${INFRA_DIR}/tarballs/ or pass its path as arg 1." >&2
+  echo "ERROR: Kernel archive not found: ${TARBALL}" >&2
   exit 1
 fi
 
-echo "[1/5] Checking QEMU and /dev/kvm access..."
+echo "[1/4] Checking QEMU and /dev/kvm..."
 if ! command -v qemu-system-x86_64 >/dev/null 2>&1; then
-  sudo apt update
-  sudo apt install -y qemu-system-x86
+  sudo apt-get update
+  sudo apt-get install -y qemu-system-x86
 fi
 
 if [[ -e /dev/kvm ]]; then
   if ! id -nG "$USER" | grep -qw kvm; then
-    echo "Adding $USER to kvm group..."
     sudo usermod -aG kvm "$USER"
-    echo "NOTE: Re-enter shell (e.g. 'newgrp kvm') for group membership to take effect."
+    echo "NOTE: Added $USER to 'kvm' group. Run 'newgrp kvm' or re-open shell for KVM."
   fi
-  test -r /dev/kvm -a -w /dev/kvm && echo "/dev/kvm: writable OK" || echo "/dev/kvm: check permissions/group"
+  test -r /dev/kvm -a -w /dev/kvm && echo "/dev/kvm: writable OK" || echo "/dev/kvm: check group/permissions"
 else
-  echo "WARNING: /dev/kvm not found (QEMU will fall back to tcg if needed)."
+  echo "NOTE: /dev/kvm not present; QEMU will use tcg."
 fi
 
-echo "[2/5] Installing build and initramfs packages..."
-sudo apt update
-sudo apt install -y \
+echo "[2/4] Installing build and initramfs tools..."
+sudo apt-get update
+sudo apt-get install -y \
   build-essential flex bison bc libssl-dev libelf-dev libncurses-dev \
   busybox-static cpio gzip
 
-echo "[3/5] Extracting kernel source and building bzImage..."
-mkdir -p "${KERNEL_BASE}" "${OUT_DIR}" "${ARTIFACTS_DIR}"
-ARCHIVE_BASENAME="$(basename "${TARBALL}")"
-SRC_DIR_NAME="${ARCHIVE_BASENAME%.tar.xz}"
-SRC_DIR="${KERNEL_BASE}/${SRC_DIR_NAME}"
-
+echo "[3/4] Building kernel bzImage..."
+ARCHIVE_NAME="$(basename "${TARBALL}")"
+SRC_DIR="${KERNEL_BASE}/${ARCHIVE_NAME%.tar.xz}"
 if [[ ! -d "${SRC_DIR}" ]]; then
   tar -xf "${TARBALL}" -C "${KERNEL_BASE}"
 fi
@@ -52,17 +61,19 @@ make -C "${SRC_DIR}" O="${OUT_DIR}" defconfig
 make -C "${SRC_DIR}" O="${OUT_DIR}" -j"$(nproc)" bzImage
 cp "${OUT_DIR}/arch/x86/boot/bzImage" "${ARTIFACTS_DIR}/bzImage"
 
-echo "[4/5] Building initramfs.cpio.gz with static busybox and /init..."
-BUSYBOX_BIN="/bin/busybox"
-if [[ ! -x "${BUSYBOX_BIN}" ]]; then
-  BUSYBOX_BIN="$(command -v busybox)"
-fi
-
+echo "[4/4] Building initramfs.cpio.gz..."
+BUSYBOX_BIN="$(command -v busybox)"
 rm -rf "${INITRAMFS_WORK}"
 mkdir -p "${INITRAMFS_WORK}"/{bin,sbin,etc,proc,sys,dev,mnt}
 cp "${BUSYBOX_BIN}" "${INITRAMFS_WORK}/bin/busybox"
 ln -sf /bin/busybox "${INITRAMFS_WORK}/bin/sh"
-ln -sf /bin/busybox "${INITRAMFS_WORK}/bin/mount"
+
+# 主要アプレットのリンクをまとめて作成
+for applet in mount umount ls cat echo mkdir cp mv rm ps dmesg uname chroot sleep; do
+  if "${BUSYBOX_BIN}" --list 2>/dev/null | grep -qx "${applet}"; then
+    ln -sf /bin/busybox "${INITRAMFS_WORK}/bin/${applet}"
+  fi
+done
 
 cat <<'INIT_EOF' > "${INITRAMFS_WORK}/init"
 #!/bin/sh
@@ -82,10 +93,5 @@ chmod +x "${INITRAMFS_WORK}/init"
   find . -print0 | cpio --null -ov --format=newc | gzip -9 > "${ARTIFACTS_DIR}/initramfs.cpio.gz"
 )
 
-echo "[5/5] Aligning local QEMU env and verifying artifacts..."
-if [[ -f "${QEMU_DIR}/env.local.sh" ]] && grep -q '/path/to/' "${QEMU_DIR}/env.local.sh"; then
-  sed -i "s|/path/to/vmlinuz-or-bzImage|${ARTIFACTS_DIR}/bzImage|g" "${QEMU_DIR}/env.local.sh"
-fi
-
 ls -lh "${ARTIFACTS_DIR}/bzImage" "${ARTIFACTS_DIR}/initramfs.cpio.gz"
-echo "Setup complete. Boot with: unset KERNEL_IMG && ${QEMU_DIR}/boot.sh"
+echo "Done. Start VM with: ${QEMU_DIR}/boot.sh"

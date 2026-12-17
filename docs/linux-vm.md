@@ -1,62 +1,64 @@
 # Linux VM 構築手順書
 
-## 1. 目的と役割分担
+WSL2（Ubuntu）ホスト側の `~/dev/kron/infra` 配下で、最小 Linux VM（`bzImage` + `initramfs.cpio.gz`）を構築・起動するための手順書です。Dev Container 側に余計なマウントを増やさず、ホスト側で完結させます。
 
-WSL2（Ubuntu）ホスト側の `~/dev/kron/infra` 配下で、QEMU（`qemu-system-x86_64`）を用いた最小 Linux VM（`bzImage` + `initramfs.cpio.gz`）を構築・起動するための手順書です。Dev Container 側に余計なマウントを増やさず、ホスト側で完結させます。
-
-* **Docker / Dev Container 側**：日常的なビルド・単体テスト・アプリケーションロジックの検証を担当します。
-* **QEMU VM（WSL ホスト側）**：`linux-7.3.9` カーネルの起動確認、最小ユーザー空間（`initramfs`）での動作検証、ホストカーネルから切り離したシステム層の挙動確認を担当します。
+* **Docker / Dev Container 側**：日常的なビルド・単体テスト・アプリロジック検証
+* **QEMU VM（WSL ホスト側）**：`linux-7.3.9` カーネルの起動確認、最小ユーザー空間（`initramfs`）・システム層の検証
 
 ---
 
-## 2. アーカイブ配置と一括構築（`setup.sh`）
+## 1. 最短セットアップと起動
 
-1. カーネルソースアーカイブ（`linux-7.3.9.tar.xz`）を `~/dev/kron/infra/tarballs/` に配置します。
+1. **カーネルアーカイブの配置**
 
+`linux-7.3.9.tar.xz` を `~/dev/kron/infra/tarballs/` に置きます（初回実行でディレクトリが自動作成されるため、先に `setup.sh` を一度呼んでから配置しても構いません）。
 ```bash
+mkdir -p ~/dev/kron/infra/tarballs
 mv /mnt/c/Users/<ユーザー名>/Downloads/linux-7.3.9.tar.xz ~/dev/kron/infra/tarballs/
 ```
 
-2. `~/dev/kron/infra/setup.sh` を実行すると、以下を一括で行います。
-
-* `qemu-system-x86_64` の導入確認と、`/dev/kvm` 存在時の `kvm` グループ追加案内・権限確認
-* カーネルビルドおよび `initramfs.cpio.gz` 作成に必要なパッケージ（`build-essential`, `flex`, `bison`, `bc`, `libssl-dev`, `libelf-dev`, `libncurses-dev`, `busybox-static`, `cpio`, `gzip`）の導入
-* `~/dev/kron/infra/kernel/linux-7.3.9` への展開と、`~/dev/kron/infra/kernel/out` への `bzImage` ビルドおよび `artifacts/bzImage` へのコピー
-* 静的リンク版 BusyBox（`/bin/busybox`、`/bin/sh`、`/bin/mount` 等）と `/init`（`/proc`, `/sys`, `/dev` マウント後に `/bin/sh` 起動）を含む `artifacts/initramfs.cpio.gz` の生成
+2. **一括ビルドと `initramfs` 生成（`setup.sh`）**
 
 ```bash
 chmod +x ~/dev/kron/infra/setup.sh
 ~/dev/kron/infra/setup.sh
 ```
 
----
+QEMU / `/dev/kvm` 確認、依存パッケージ導入、`bzImage` ビルド、`initramfs.cpio.gz` 生成までを一括で行います。
 
-## 3. VM の起動確認と終了方法
-
-`env.local.sh` は必須ではありません。必要な場合のみローカル環境変数（`MEMORY_MB`、`SMP_CPUS` など）を上書きする用途で使います。
-
-1. 起動テストを実行します。
+3. **VM の起動と動作確認（`boot.sh`）**
 
 ```bash
-unset KERNEL_IMG
+chmod +x ~/dev/kron/infra/qemu/boot.sh
 ~/dev/kron/infra/qemu/boot.sh
 ```
 
-2. シリアルコンソール（`ttyS0`）に `=== kron minimal VM booted ===` とシェルプロンプト（`~ #`）が表示されることを確認します。
-3. シェル内で `/proc`・`/sys`・`/dev` のマウント状態を確認します。
+シリアルコンソールに `=== kron minimal VM booted ===` とシェルプロンプト（`~ #`）が表示されたら起動完了です。必要ならシェル内でマウント状態を確認します。
 
 ```sh
 cat /proc/mounts
-ls /proc /dev /mnt
 ```
 
-4. QEMU を終了したいときは **`Ctrl + A` を押して指を離したあと `x`** を押します。抜けない場合は、別ターミナルから `pkill -f qemu-system-x86_64` で停止します。
+4. **VM の終了方法**
+
+* **通常終了**：`Ctrl + A` を押して指を離したあと `x`
+* **強制停止（別ターミナル）**：`pkill -f qemu-system-x86_64`
 
 ---
 
-## 4. よくあるつまずきと対処
+## 2. ローカル設定の上書き（任意）
 
-* **`Kernel image not found: ...`**：`KERNEL_IMG` 環境変数や `env.local.sh` に存在しないパスが残っています。`unset KERNEL_IMG` を実行するか、実際の `bzImage` パスを指定してください。
-* **`mount: not found`**：`initramfs` 内に `mount` へのリンクがない場合に発生します。`setup.sh` 側で `/bin/mount` リンクを作成して `initramfs.cpio.gz` を再生成してください。
-* **`No working init found`**：`initramfs.cpio.gz` 内の `/init` や `/bin/sh` が欠けているか、`/init` に実行権限（`chmod +x`）がありません。
-* **`TSC found unstable ... Switched to clocksource hpet`**：ブート直後に TSC のズレを検知して `hpet` へ切り替えた通常の情報ログです。
+設定を変えたい場合のみ、`env.local.sh.example` をコピーして `~/dev/kron/infra/qemu/env.local.sh`（`.gitignore` 対象）を作成します。通常は不要です。
+
+```bash
+cp ~/dev/kron/infra/qemu/env.local.sh.example ~/dev/kron/infra/qemu/env.local.sh
+```
+
+---
+
+## 3. つまずいたときの確認ポイント
+
+* **`No .tar.xz kernel archive found`**：`~/dev/kron/infra/tarballs/` に `*.tar.xz` が置かれていません。
+* **`Kernel image not found`**：`~/dev/kron/infra/setup.sh` が未完了か、`KERNEL_IMG` に存在しないパスが指定されています（`unset KERNEL_IMG` を試してください）。
+* **`/dev/kvm` が使えない**：`kvm` グループ追加後は `newgrp kvm` または新しいシェルに入り直してください。未対応環境では `tcg` にフォールバックします。
+* **`TSC found unstable ... Switched to clocksource hpet`**：クロックソース切り替えの通常の情報ログです（エラーではありません）。
