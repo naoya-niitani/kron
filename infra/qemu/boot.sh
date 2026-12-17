@@ -2,58 +2,51 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+export REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+export SHARE_DIR="${REPO_ROOT}/infra/qemu/share"
 
-if [[ -f "${SCRIPT_DIR}/env.local.sh" ]]; then
-  # shellcheck disable=SC1091
-  source "${SCRIPT_DIR}/env.local.sh"
+ENV_LOCAL="${SCRIPT_DIR}/env.local.sh"
+if [[ -f "${ENV_LOCAL}" ]]; then
+  # shellcheck source=/dev/null
+  source "${ENV_LOCAL}"
 fi
 
-QEMU_BIN="${QEMU_BIN:-qemu-system-x86_64}"
+mkdir -p "${SHARE_DIR}"
+
 KERNEL_IMG="${KERNEL_IMG:-${SCRIPT_DIR}/artifacts/bzImage}"
-INITRD_IMG="${INITRD_IMG:-${SCRIPT_DIR}/artifacts/initramfs.cpio.gz}"
-ROOTFS_IMG="${ROOTFS_IMG:-}"
-SHARE_DIR="${SHARE_DIR:-${REPO_ROOT}/target/debug}"
+INITRAMFS_IMG="${INITRAMFS_IMG:-${SCRIPT_DIR}/artifacts/initramfs.cpio.gz}"
 MEMORY_MB="${MEMORY_MB:-512}"
 SMP_CPUS="${SMP_CPUS:-2}"
-KERNEL_CMDLINE="${KERNEL_CMDLINE:-console=ttyS0 earlyprintk=serial rdinit=/init}"
 
 if [[ ! -f "${KERNEL_IMG}" ]]; then
   echo "ERROR: Kernel image not found: ${KERNEL_IMG}" >&2
-  echo "Run ${REPO_ROOT}/infra/setup.sh first." >&2
   exit 1
 fi
 
-if [[ -r /dev/kvm && -w /dev/kvm ]]; then
-  ACCEL="kvm:tcg"
-else
-  ACCEL="tcg"
+if [[ ! -f "${INITRAMFS_IMG}" ]]; then
+  echo "ERROR: Initramfs image not found: ${INITRAMFS_IMG}" >&2
+  exit 1
 fi
 
-ARGS=(
-  -machine "q35,accel=${ACCEL}"
-  -cpu max
+QEMU_ARGS=(
+  -nographic
   -m "${MEMORY_MB}"
   -smp "${SMP_CPUS}"
-  -nographic
-  -no-reboot
   -kernel "${KERNEL_IMG}"
-  -append "${KERNEL_CMDLINE}"
+  -initrd "${INITRAMFS_IMG}"
+  -append "console=ttyS0 nokaslr"
 )
 
-if [[ -n "${INITRD_IMG}" && -f "${INITRD_IMG}" ]]; then
-  ARGS+=(-initrd "${INITRD_IMG}")
-fi
-
-if [[ -n "${ROOTFS_IMG}" && -f "${ROOTFS_IMG}" ]]; then
-  ARGS+=(-drive "file=${ROOTFS_IMG},if=virtio,format=raw")
+if [[ -e /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+  QEMU_ARGS+=(-enable-kvm -cpu host)
+else
+  QEMU_ARGS+=(-cpu max)
 fi
 
 if [[ -d "${SHARE_DIR}" ]]; then
-  ARGS+=(
+  QEMU_ARGS+=(
     -virtfs "local,path=${SHARE_DIR},mount_tag=kron_share,security_model=none,id=kron_share"
   )
 fi
 
-echo "Booting kernel=${KERNEL_IMG} accel=${ACCEL} (exit: Ctrl+A then x)"
-exec "${QEMU_BIN}" "${ARGS[@]}"
+exec qemu-system-x86_64 "${QEMU_ARGS[@]}"

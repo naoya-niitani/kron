@@ -28,11 +28,10 @@ Thumbs.db
 *.iso
 
 # Local QEMU / kernel build artifacts
-infra/tarballs/
+infra/qemu/env.local.sh
+infra/qemu/artifacts/
+infra/qemu/share/*
+!infra/qemu/share/.gitkeep
+infra/tarballs/*.tar.xz
 infra/kernel/
-infra/qemu/artifacts/*.img
-infra/qemu/artifacts/*.qcow2
-infra/qemu/artifacts/bzImage
-infra/qemu/artifacts/vmlinuz
-infra/qemu/artifacts/initramfs.cpio.gz
 infra/qemu/env.local.sh

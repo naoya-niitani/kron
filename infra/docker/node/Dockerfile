@@ -5,7 +5,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     CARGO_HOME=/usr/local/cargo \
     PATH="/usr/local/cargo/bin:${PATH}"
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt update && apt install -y --no-install-recommends \
     ca-certificates \
     curl \
     git \
@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     pkg-config \
     libssl-dev \
+    musl-tools \
     && rm -rf /var/lib/apt/lists/*
 
 # rust-toolchain.toml に合わせた最小ツールチェーンを導入
@@ -24,6 +25,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     && rustup toolchain install "${CHANNEL}" \
     --profile minimal \
     --component rustfmt,clippy,rust-src \
+    && rustup target add x86_64-unknown-linux-musl \
     && rustup default "${CHANNEL}" \
     && rm -f /tmp/rust-toolchain.toml \
     && chmod -R a+rX /usr/local/rustup /usr/local/cargo

@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-INFRA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARBALL_DIR="${INFRA_DIR}/tarballs"
-KERNEL_BASE="${INFRA_DIR}/kernel"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+TARBALL_DIR="${SCRIPT_DIR}/tarballs"
+KERNEL_BASE="${SCRIPT_DIR}/kernel"
 OUT_DIR="${KERNEL_BASE}/out"
-QEMU_DIR="${INFRA_DIR}/qemu"
+QEMU_DIR="${SCRIPT_DIR}/qemu"
 ARTIFACTS_DIR="${QEMU_DIR}/artifacts"
+SHARE_DIR="${REPO_ROOT}/infra/qemu/share"
 INITRAMFS_WORK="/tmp/kron-initramfs"
 
-mkdir -p "${TARBALL_DIR}" "${KERNEL_BASE}" "${OUT_DIR}" "${ARTIFACTS_DIR}"
+mkdir -p "${TARBALL_DIR}" "${KERNEL_BASE}" "${OUT_DIR}" "${ARTIFACTS_DIR}" "${SHARE_DIR}"
 
 TARBALL="${1:-}"
 if [[ -z "${TARBALL}" ]]; then
-  mapfile -t candidates < <(find "${TARBALL_DIR}" -maxdepth 1 -name '*.tar.xz' | sort)
+  mapfile -t candidates < <(find "${TARBALL_DIR}" -maxdepth 1 -name 'linux-*.tar.xz' | sort)
+  if [[ "${#candidates[@]}" -eq 0 ]]; then
+    mapfile -t candidates < <(find "${TARBALL_DIR}" -maxdepth 1 -name '*.tar.xz' | sort)
+  fi
   if [[ "${#candidates[@]}" -eq 0 ]]; then
     echo "ERROR: No .tar.xz kernel archive found in ${TARBALL_DIR}" >&2
     echo "Place a linux-*.tar.xz archive in ${TARBALL_DIR}/ or pass its path as arg 1." >&2
@@ -57,7 +62,6 @@ if [[ ! -d "${SRC_DIR}" ]]; then
   tar -xf "${TARBALL}" -C "${KERNEL_BASE}"
 fi
 
-# 万が一アーカイブ内のトップディレクトリ名が拡張子除去名と異なる場合に備える
 if [[ ! -f "${SRC_DIR}/Makefile" ]]; then
   detected_dir="$(find "${KERNEL_BASE}" -maxdepth 1 -mindepth 1 -type d ! -name 'out' -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)"
   if [[ -n "${detected_dir}" && -f "${detected_dir}/Makefile" ]]; then
@@ -101,4 +105,6 @@ chmod +x "${INITRAMFS_WORK}/init"
 )
 
 ls -lh "${ARTIFACTS_DIR}/bzImage" "${ARTIFACTS_DIR}/initramfs.cpio.gz"
+
+echo "Share directory: ${SHARE_DIR}"
 echo "Done. Start VM with: ${QEMU_DIR}/boot.sh"
