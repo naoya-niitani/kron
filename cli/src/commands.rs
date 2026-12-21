@@ -282,6 +282,7 @@ impl ShellState {
                 let text = self.cmd_autonomy(args)?;
                 let _ = writeln!(out, "{text}");
             }
+            "tui" => return Ok(CommandAction::Tui),
             other => {
                 return Err(CommandError::new(
                     2,

@@ -165,3 +165,15 @@ REPL 入力中に一般的な制御キーや文字キーがコマンド文字列
 * 単発 CLI 出力の `--json` / `--plain` など機械可読・スクリプト向け出力オプションの整理。
 * `command.md`、`boot-and-ui.md`、`filesystem.md` など関連ドキュメントとの用語・コマンド体系のすり合わせ。
 * 将来の GUI / Web / 別 UI クライアント追加時の状態取得インタフェース定義。
+
+## 6. `cli/src/tui.rs` 着手時の最小契約（PoC 基準）
+
+- **責務境界**: `tui.rs` は `ShellState` / `NodeCore` のスナップショット整形と描画、キー入力から既存コマンドへのディスパッチのみを行い、状態遷移や VFS 実体管理は持たない。
+- **起動入口とフォールバック**: 常駐 TUI 入口を設けつつ、非 TTY または raw mode 取得失敗時は通常のテキスト出力／フォールバックへ退避する。
+- **ゾーン別の主表示項目**:
+  - ゾーン 1（ヘッダ）: `node_id`、`phase`、`gen`、`counter`、`healthy`、現在モード（`NAV` / `REPL`）。
+  - ゾーン 2（メイン）: `profile`、`load_sample`、自律判定（`action` / `reason`）、`cwd`。
+  - ゾーン 3（サイド・幅広時）: ピア要約（`total` / `healthy` / `stale` / `spare`）と `/run/kron` 要約。
+  - ゾーン 4-A（イベント）: 直近イベント（`seq` と種別）。
+  - ゾーン 4-B（入力／ガイド）: コマンド入力行またはショートカット案内。
+- **最小操作セット**: `t`（trial）、`c`（commit）、`r`（rollback）、`a`（autonomy step）、`:`（REPL 入力へ遷移）、`q`（終了）を既存ディスパッチへ委譲する。

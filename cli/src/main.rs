@@ -1,6 +1,7 @@
 mod commands;
 mod telemetry;
 mod tty;
+mod tui;
 mod vfs;
 
 use commands::EventsQuery;
@@ -29,6 +30,7 @@ impl CommandError {
 pub(crate) enum CommandAction {
     Continue,
     Exit,
+    Tui,
 }
 
 pub(crate) struct ShellState {
@@ -177,6 +179,14 @@ impl ShellState {
         match self.dispatch(cmd, args, out) {
             Ok(CommandAction::Continue) => (true, 0),
             Ok(CommandAction::Exit) => (false, 0),
+            Ok(CommandAction::Tui) => {
+                if let Err(err) = tui::run_tui(self) {
+                    let _ = writeln!(err_out, "tui error: {err}");
+                    (true, 1)
+                } else {
+                    (true, 0)
+                }
+            }
             Err(err) => {
                 let _ = writeln!(err_out, "{}", err.message);
                 (true, err.code)
@@ -190,6 +200,13 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
 
     if !args.is_empty() {
+        if args.len() == 1 && args[0] == "tui" {
+            if let Err(err) = tui::run_tui(&mut shell) {
+                eprintln!("tui error: {err}");
+                std::process::exit(1);
+            }
+            return;
+        }
         let joined = args.join(" ");
         let (_, code) = shell.execute_line(&joined);
         if code != 0 {
@@ -213,6 +230,14 @@ fn main() {
 
         match outcome {
             Ok(ReadLineOutcome::Line(line)) => {
+                let trimmed = line.trim();
+                if trimmed == "tui" {
+                    shell.history.push("tui".to_string());
+                    if let Err(err) = tui::run_tui(&mut shell) {
+                        eprintln!("tui error: {err}");
+                    }
+                    continue;
+                }
                 let (cont, _) = shell.execute_line(&line);
                 if !cont {
                     break;
