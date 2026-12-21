@@ -50,10 +50,10 @@ PoC の進展に応じて、以下の領域を段階的にモジュールまた�
 | `ui/`（端末 UI / 軽量デスクトップ UI） | `kron_core` のスナップショットを参照し、画面描画やユーザー操作をディスパッチする UI 入口 |
 | `infra/`・`tools/` | 最小 Linux カーネルブート検証、コンテナ／イメージ構築、開発・テスト支援スクリプト |
 
-## 5. クォータ回復後の実施順序
+## 5. 今後の実施順序
 
-1. **モジュール分割のみを先行実施**: 既存の挙動とテスト（29件）を維持したまま、`core` と `cli` を第 2 章の構成へ分割し、`cargo fmt --check`・`cargo clippy --workspace --all-targets`・`cargo test --workspace` を確認します。
-2. **FHS 仮想 FS ＋ ブート／サービス／UI 入口の実装**: [`filesystem.md`](./filesystem.md) および [`boot-and-ui.md`](./boot-and-ui.md) に沿って階層を刷新し、`boot.rs`・サービス状態・UI 入口の最小モデルとコマンド・テストを追加します。
+1. **モジュール分割の実施（優先）**: 既存の挙動と FHS VFS テストを維持したまま、`core` と `cli` を第 2 章の構成へ分割し、`cargo fmt --check`・`cargo clippy --workspace --all-targets`・`cargo test --workspace` を確認します。
+2. **ブート／サービス／UI 入口の動的連動**: [`boot-and-ui.md`](./boot-and-ui.md) に沿って `core/src/boot.rs` と `/run/kron/boot`・`/run/kron/services`・`/run/kron/ui` の状態遷移を連動させ、コマンド・テストを追加します。
 3. **拡張領域の段階的追加**: 実ノード通信、隔離ワーカー／ローカル AI 推論、追記型ハッシュチェーン台帳、最小 Linux ブート検証を 1 テーマずつマイクロ反復で進めます。
 
 ## 6. リリース時モジュール・パッケージ構成構想
