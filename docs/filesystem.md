@@ -1,4 +1,4 @@
-# kron 仮想ファイルシステム仕様（Debian / FHS 準拠）
+# kron 仮想ファイルシステム仕様
 
 `kron` の `cli` クレートにおける仮想ファイルシステム（VFS）のディレクトリ階層、パス配置、読み書き・ライフサイクル特性、および最小ブート・サービス・UI 入口との対応関係を定義します。
 最小ブート・サービス・UI 入口の詳細仕様は [`boot-and-ui.md`](./boot-and-ui.md)、モジュール分割と将来構想は [`architecture.md`](./architecture.md)、コマンド一覧や REPL ショートカットは [`command.md`](./command.md)、システム全体像は [`system.md`](./system.md) を参照してください。
@@ -26,7 +26,7 @@ Debian の標準階層に合わせ、ルート `/` 直下に以下のディレ�
 | `/media` | リムーバブルメディアのマウントポイント枠 |
 | `/mnt` | 一時マウントポイント枠 |
 | `/opt` | 追加パッケージ・拡張コンポーネント枠 |
-| `/proc` | Linux カーネル観測ソース（`loadavg`, `meminfo`） |
+| `/proc` | アプリ内 VFS 上の観測ソース入口（`loadavg`, `meminfo`；実 OS の `/proc` とは独立した抽象表現） |
 | `/root` | 管理者（`root`）作業領域のイメージ |
 | `/run` | 実行時状態・揮発データ・`kron` ランタイム（`/run/kron`） |
 | `/sbin` | システム管理コマンド配置イメージ（`usr/sbin` 相当） |
