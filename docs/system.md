@@ -36,7 +36,7 @@ flowchart TB
 | クレート / 領域 | 持たせる責務 | 持たせないもの（境界ルール） | 実装状況 |
 | --- | --- | --- | --- |
 | **`kron_core`** (`core/`) | ノード基本状態、単調増加カウンタ、世代遷移（`Stable` / `Trial` / `Rollback`）、3層データ境界、容量付きイベントリングバッファ・クエリ、ピア状態・鮮度判定、決定論的自律評価／遷移（`evaluate_autonomy` / `step_autonomy`） | 標準出力への描画、CLI 引数パース、GUI フレームワーク依存、常時ポーリングループ | **実装・単体テスト済み** |
-| **`cli`** (`cli/`) | 仮想ファイルシステム（`/`、`/state`、`/generations`、`/layers`、`/events`、`/proc`、`/peers`、`/tmp`）、コマンド解釈、`/proc/loadavg`・`/proc/meminfo` 観測、Linux TTY raw mode ライン編集＋非 TTY フォールバック | 状態遷移や境界ルールの独自判定、重複した状態保持 | **実装・単体テスト済み** |
+| **`cli`** (`cli/`) | Debian / FHS 準拠の仮想ファイルシステム（`/`、`/etc/kron`、`/run/kron`、`/var/lib/kron`、`/var/log/kron`、`/proc`、`/tmp` 等）、コマンド解釈、`/proc/loadavg`・`/proc/meminfo` 観測、Linux TTY raw mode ライン編集＋非 TTY フォールバック | 状態遷移や境界ルールの独自判定、重複した状態保持 | **実装・単体テスト済み** |
 | **将来の拡張（未着手）** | 実ネットワーク越しのノード間通信、隔離ワーカー・ローカル AI 推論、追記型ハッシュチェーン台帳、最小 Linux ブート・GUI フロントエンド | コアロジックの直書き、不可逆データへの直接操作 | **今後の PoC 課題** |
 
 ## コア状態・世代管理・3層データ境界
@@ -85,5 +85,6 @@ stateDiagram-v2
 
 ## 関連ドキュメント
 
+* 仮想ファイルシステム仕様（Debian / FHS 準拠）: [`filesystem.md`](./filesystem.md)
 * コマンド体系・仮想ファイルシステム・REPL 操作仕様: [`command.md`](./command.md)
 * PoC の達成状況・検証ステップ・未着手課題: [`poc.md`](./poc.md)

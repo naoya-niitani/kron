@@ -126,7 +126,7 @@ PoC の検証速度と焦点を守るため、以下は今回のスコープ外�
 | PoC 項目 | 実装箇所・到達内容 | 検証状況 |
 | --- | --- | --- |
 | **M0-1 〜 M0-3（土台・単調増加カウンタ）** | `kron_core` + `cli` の 2 クレート構成、ロールバックでも巻き戻らない `IrreversibleCounter` と `IrreversibleSecret` | `kron_core` 単体テスト通過 |
-| **M1-2 相当（CUI シェル・仮想FS）** | `cli` にて単発実行・対話シェル（Linux TTY raw mode 履歴編集＋非 TTY フォールバック）、仮想FS（`/state`、`/generations`、`/layers`、`/events`、`/proc`、`/peers`、`/tmp`）を実装（詳細は [`command.md`](./command.md)） | `cli` 単体テスト・パイプ実行確認済み |
+| **M1-2 相当（CUI シェル・仮想FS）** | `cli` にて単発実行・対話シェル（Linux TTY raw mode 履歴編集＋非 TTY フォールバック）、Debian / FHS 準拠の仮想 FS（`/`、`/etc/kron`、`/run/kron`、`/var/lib/kron`、`/var/log/kron`、`/proc`、`/tmp` 等）を実装（詳細は [`command.md`](./command.md)） | `cli` 単体テスト・パイプ実行・QEMU VM 検証済み |
 | **M3-1 / M3-2（世代管理・3層境界・イベント）** | `Stable` / `Trial` / `Rollback` 遷移、3層分離（`GenerationBound` / `Metabolic` / `Irreversible`）、容量付きイベントリングバッファ＋種別／件数クエリ、連続シナリオ（試行→ロールバック→再試行→コミット） | `kron_core` / `cli` 単体テスト通過 |
 | **M4-1 / M4-2 の状態モデル基盤** | `/proc/loadavg`・`/proc/meminfo` 観測（`sample-load` / `sample-mem`）、`PeerState`・鮮度（stale）判定・`PeerClusterSummary`、決定論的 `AutonomyPolicy` による過負荷ブレーキ／最小負荷健全ピアへのオフロード試行・自動コミット／ロールバック | `kron_core` / `cli` 単体テスト通過 |
 
@@ -143,7 +143,7 @@ PoC の検証速度と焦点を守るため、以下は今回のスコープ外�
 | ステップ／PoC 項目 | 残課題（次のマイクロ反復候補） |
 | --- | --- |
 | **先行ステップ：モジュール分割** | 既存挙動とテストを維持したまま `core` と `cli` をサブモジュールへ分割（[`architecture.md`](./architecture.md) 参照） |
-| **次ステップ：FHS 仮想 FS ＋ ブート／サービス／UI モデル** | [`filesystem.md`](./filesystem.md) と [`boot-and-ui.md`](./boot-and-ui.md) に基づくパス階層刷新とブート・サービス・UI 状態の実装・テスト |
+| **次ステップ：ブート／サービス／UI 状態の連動** | [`boot-and-ui.md`](./boot-and-ui.md) に基づく `/run/kron/boot`・`/run/kron/services`・`/run/kron/ui` の動的反映と操作・テスト |
 | **M1-1 / M1-3 / M2-1 / M2-2（実起動・サービス・UI 拡張）** | 最小 Linux カーネルでの実ブート確認、バックグラウンドサービス起動管理、画面出力・軽量デスクトップ UI 入口の構築 |
 | **M3-3 / M3-4（ローカル AI 推論連携）** | 隔離ワーカー経由での軽量ローカル AI 推論呼び出しと、推論異常／レイテンシ超過時の自動ロールバック連携 |
 | **M4-2（実ノード通信）・M4-3（台帳・障害回復）** | 実ネットワーク越しの 2 ノード間直接通信・余剰共有、追記型ハッシュチェーン台帳の改ざん検知と障害注入からの回復確認 |
