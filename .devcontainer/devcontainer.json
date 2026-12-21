@@ -11,7 +11,10 @@
     "source=kron-antigravity-server,target=/root/.antigravity-server,type=volume",
     "source=kron-cargo-cache,target=/usr/local/cargo/registry,type=volume",
     "source=kron-cargo-git,target=/usr/local/cargo/git,type=volume",
-    "source=kron-cargo-target,target=/var/cache/cargo-target,type=volume"
+    "source=kron-cargo-target,target=/var/cache/cargo-target,type=volume",
+    "type=tmpfs,target=/workspace/infra/tarballs",
+    "type=tmpfs,target=/workspace/infra/kernel",
+    "type=tmpfs,target=/workspace/infra/qemu/artifacts"
   ],
   "runArgs": [
     "--init",
