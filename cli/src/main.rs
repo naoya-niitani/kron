@@ -4,14 +4,9 @@ use std::env;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 
-const TOP_LEVEL_DIRS: [&str; 7] = [
-    "state",
-    "generations",
-    "layers",
-    "events",
-    "proc",
-    "peers",
-    "tmp",
+const ROOT_DIRS: [&str; 19] = [
+    "bin", "boot", "dev", "etc", "home", "lib", "lib64", "media", "mnt", "opt", "proc", "root",
+    "run", "sbin", "srv", "sys", "tmp", "usr", "var",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,9 +84,11 @@ impl ShellState {
 
     fn normalize_entry_alias(path: &str) -> &str {
         match path {
-            "/layers/generation_bound.profile" => "/layers/profile",
-            "/layers/metabolic.load_sample" => "/layers/load_sample",
-            "/layers/irreversible.secret_fingerprint" => "/layers/secret_fingerprint",
+            "/var/lib/kron/layers/generation_bound.profile" => "/var/lib/kron/layers/profile",
+            "/run/kron/metabolic.load_sample" => "/run/kron/load_sample",
+            "/var/lib/kron/layers/irreversible.secret_fingerprint" => {
+                "/var/lib/kron/layers/secret_fingerprint"
+            }
             other => other,
         }
     }
@@ -99,7 +96,36 @@ impl ShellState {
     fn is_dir(&self, path: &str) -> bool {
         matches!(
             path,
-            "/" | "/state" | "/generations" | "/layers" | "/events" | "/proc" | "/peers" | "/tmp"
+            "/" | "/bin"
+                | "/boot"
+                | "/dev"
+                | "/etc"
+                | "/etc/kron"
+                | "/home"
+                | "/lib"
+                | "/lib64"
+                | "/media"
+                | "/mnt"
+                | "/opt"
+                | "/proc"
+                | "/root"
+                | "/run"
+                | "/run/kron"
+                | "/run/kron/services"
+                | "/sbin"
+                | "/srv"
+                | "/sys"
+                | "/tmp"
+                | "/usr"
+                | "/var"
+                | "/var/lib"
+                | "/var/lib/kron"
+                | "/var/lib/kron/generations"
+                | "/var/lib/kron/layers"
+                | "/var/lib/kron/peers"
+                | "/var/log"
+                | "/var/log/kron"
+                | "/var/log/kron/events"
         )
     }
 
@@ -113,7 +139,7 @@ impl ShellState {
     }
 
     fn peer_entry_name(path: &str) -> Option<&str> {
-        let rest = path.strip_prefix("/peers/")?;
+        let rest = path.strip_prefix("/var/lib/kron/peers/")?;
         if rest.is_empty() || rest.contains('/') {
             None
         } else {
@@ -125,19 +151,22 @@ impl ShellState {
         let normalized = Self::normalize_entry_alias(path);
         if matches!(
             normalized,
-            "/state/node_id"
-                | "/state/healthy"
-                | "/state/autonomy"
-                | "/state/monotonic_counter"
-                | "/generations/phase"
-                | "/generations/committed_generation"
-                | "/generations/trial_mode"
-                | "/layers/profile"
-                | "/layers/load_sample"
-                | "/layers/secret_fingerprint"
-                | "/events/latest"
-                | "/events/count"
-                | "/events/list"
+            "/etc/kron/node_id"
+                | "/etc/kron/autonomy"
+                | "/run/kron/healthy"
+                | "/run/kron/monotonic_counter"
+                | "/run/kron/load_sample"
+                | "/run/kron/autonomy"
+                | "/run/kron/boot"
+                | "/run/kron/ui"
+                | "/var/lib/kron/generations/phase"
+                | "/var/lib/kron/generations/committed"
+                | "/var/lib/kron/generations/trial_mode"
+                | "/var/lib/kron/layers/profile"
+                | "/var/lib/kron/layers/secret_fingerprint"
+                | "/var/log/kron/events/latest"
+                | "/var/log/kron/events/count"
+                | "/var/log/kron/events/list"
                 | "/proc/loadavg"
                 | "/proc/meminfo"
         ) {
@@ -153,27 +182,53 @@ impl ShellState {
 
     fn dir_children(&self, dir: &str) -> Option<Vec<(String, bool)>> {
         let list: Vec<(String, bool)> = match dir {
-            "/" => TOP_LEVEL_DIRS
-                .iter()
-                .map(|d| ((*d).to_string(), true))
-                .collect(),
-            "/state" => vec![
+            "/" => ROOT_DIRS.iter().map(|d| ((*d).to_string(), true)).collect(),
+            "/etc" => vec![("kron".to_string(), true)],
+            "/etc/kron" => vec![
                 ("node_id".to_string(), false),
-                ("healthy".to_string(), false),
                 ("autonomy".to_string(), false),
-                ("monotonic_counter".to_string(), false),
             ],
-            "/generations" => vec![
+            "/run" => vec![("kron".to_string(), true)],
+            "/run/kron" => vec![
+                ("healthy".to_string(), false),
+                ("monotonic_counter".to_string(), false),
+                ("load_sample".to_string(), false),
+                ("autonomy".to_string(), false),
+                ("boot".to_string(), false),
+                ("services".to_string(), true),
+                ("ui".to_string(), false),
+            ],
+            "/run/kron/services" => vec![
+                ("kron-core".to_string(), false),
+                ("telemetry".to_string(), false),
+                ("autonomy".to_string(), false),
+                ("ui".to_string(), false),
+            ],
+            "/var" => vec![("lib".to_string(), true), ("log".to_string(), true)],
+            "/var/lib" => vec![("kron".to_string(), true)],
+            "/var/lib/kron" => vec![
+                ("generations".to_string(), true),
+                ("layers".to_string(), true),
+                ("peers".to_string(), true),
+            ],
+            "/var/lib/kron/generations" => vec![
                 ("phase".to_string(), false),
-                ("committed_generation".to_string(), false),
+                ("committed".to_string(), false),
                 ("trial_mode".to_string(), false),
             ],
-            "/layers" => vec![
+            "/var/lib/kron/layers" => vec![
                 ("profile".to_string(), false),
-                ("load_sample".to_string(), false),
                 ("secret_fingerprint".to_string(), false),
             ],
-            "/events" => vec![
+            "/var/lib/kron/peers" => self
+                .node
+                .peers()
+                .into_iter()
+                .map(|p| (p.peer_id, false))
+                .collect(),
+            "/var/log" => vec![("kron".to_string(), true)],
+            "/var/log/kron" => vec![("events".to_string(), true)],
+            "/var/log/kron/events" => vec![
                 ("latest".to_string(), false),
                 ("count".to_string(), false),
                 ("list".to_string(), false),
@@ -182,13 +237,9 @@ impl ShellState {
                 ("loadavg".to_string(), false),
                 ("meminfo".to_string(), false),
             ],
-            "/peers" => self
-                .node
-                .peers()
-                .into_iter()
-                .map(|p| (p.peer_id, false))
-                .collect(),
             "/tmp" => self.tmp.keys().map(|k| (k.clone(), false)).collect(),
+            "/bin" | "/boot" | "/dev" | "/home" | "/lib" | "/lib64" | "/media" | "/mnt"
+            | "/opt" | "/root" | "/sbin" | "/srv" | "/sys" | "/usr" => Vec::new(),
             _ => return None,
         };
         Some(list)
@@ -244,28 +295,47 @@ impl ShellState {
         let policy = AutonomyPolicy::default();
 
         match path.as_str() {
-            "/" => Ok("state/  generations/  layers/  events/  proc/  peers/  tmp/".to_string()),
-            "/state" => {
+            "/" => Ok(ROOT_DIRS
+                .iter()
+                .map(|d| format!("{d}/"))
+                .collect::<Vec<_>>()
+                .join("  ")),
+            "/etc" => Ok("kron/".to_string()),
+            "/etc/kron" => Ok(format!(
+                "node_id={}\nautonomy=overload={},stale_window={},offload={}",
+                st.node_id,
+                policy.overload_threshold,
+                policy.peer_stale_window,
+                policy.offload_load_threshold
+            )),
+            "/run" => Ok("kron/".to_string()),
+            "/run/kron" => {
                 let decision = self.node.evaluate_autonomy(policy);
                 Ok(format!(
-                    "node_id={}\nhealthy={}\nautonomy={}\nmonotonic_counter={}",
-                    st.node_id,
+                    "healthy={}\nmonotonic_counter={}\nload_sample={}\nautonomy={}\nboot=Ready\nservices/\nui=cli",
                     st.healthy,
-                    decision.action.label(),
-                    st.monotonic_counter
+                    st.monotonic_counter,
+                    load,
+                    decision.action.label()
                 ))
             }
-            "/generations" => Ok(format!(
-                "phase={:?}\ncommitted_generation={}\ntrial_mode={}",
+            "/run/kron/services" => Ok("kron-core\ntelemetry\nautonomy\nui".to_string()),
+            "/var" => Ok("lib/  log/".to_string()),
+            "/var/lib" => Ok("kron/".to_string()),
+            "/var/lib/kron" => Ok("generations/  layers/  peers/".to_string()),
+            "/var/lib/kron/generations" => Ok(format!(
+                "phase={:?}\ncommitted={}\ntrial_mode={}",
                 st.phase,
                 st.committed_generation,
                 Self::trial_mode_display(st.trial_mode.as_deref())
             )),
-            "/layers" => Ok(format!(
-                "profile={}\nload_sample={}\nsecret_fingerprint={}",
-                st.profile, load, st.secret_fingerprint
+            "/var/lib/kron/layers" => Ok(format!(
+                "profile={}\nsecret_fingerprint={}",
+                st.profile, st.secret_fingerprint
             )),
-            "/events" => Ok(format!(
+            "/var/log" => Ok("kron/".to_string()),
+            "/var/log/kron" => Ok("events/".to_string()),
+            "/var/log/kron/events" => Ok(format!(
                 "latest={}\ncount={}\ncapacity={}\ndropped={}\nlist={} entries",
                 self.format_latest_event(),
                 self.node.event_count(),
@@ -274,7 +344,7 @@ impl ShellState {
                 self.node.event_count()
             )),
             "/proc" => Ok("loadavg\nmeminfo".to_string()),
-            "/peers" => {
+            "/var/lib/kron/peers" => {
                 let peers = self.node.peers();
                 if peers.is_empty() {
                     Ok("(no peers registered)".to_string())
@@ -299,6 +369,7 @@ impl ShellState {
                     Ok(self.tmp.keys().cloned().collect::<Vec<_>>().join("\n"))
                 }
             }
+            _ if self.is_dir(&path) => Ok("(empty)".to_string()),
             _ if self.entry_exists(&path) => Ok(Self::normalize_entry_alias(&path).to_string()),
             _ => Err(CommandError::new(
                 1,
@@ -322,24 +393,33 @@ impl ShellState {
 
         let key = Self::normalize_entry_alias(&resolved);
         let st = self.node.status();
+        let policy = AutonomyPolicy::default();
 
         match key {
-            "/state/node_id" => Ok(st.node_id),
-            "/state/healthy" => Ok(st.healthy.to_string()),
-            "/state/autonomy" => {
-                let d = self.node.evaluate_autonomy(AutonomyPolicy::default());
+            "/etc/kron/node_id" => Ok(st.node_id),
+            "/etc/kron/autonomy" => Ok(format!(
+                "overload_threshold={}\npeer_stale_window={}\noffload_load_threshold={}",
+                policy.overload_threshold, policy.peer_stale_window, policy.offload_load_threshold
+            )),
+            "/run/kron/healthy" => Ok(st.healthy.to_string()),
+            "/run/kron/monotonic_counter" => Ok(st.monotonic_counter.to_string()),
+            "/run/kron/load_sample" => Ok(self.load_display()),
+            "/run/kron/autonomy" => {
+                let d = self.node.evaluate_autonomy(policy);
                 Ok(format!("action={:?}\nreason={}", d.action, d.reason))
             }
-            "/state/monotonic_counter" => Ok(st.monotonic_counter.to_string()),
-            "/generations/phase" => Ok(format!("{:?}", st.phase)),
-            "/generations/committed_generation" => Ok(st.committed_generation.to_string()),
-            "/generations/trial_mode" => Ok(Self::trial_mode_display(st.trial_mode.as_deref())),
-            "/layers/profile" => Ok(st.profile),
-            "/layers/load_sample" => Ok(self.load_display()),
-            "/layers/secret_fingerprint" => Ok(st.secret_fingerprint),
-            "/events/latest" => Ok(self.format_latest_event()),
-            "/events/count" => Ok(self.node.event_count().to_string()),
-            "/events/list" => {
+            "/run/kron/boot" => Ok("Ready".to_string()),
+            "/run/kron/ui" => Ok("cli".to_string()),
+            "/var/lib/kron/generations/phase" => Ok(format!("{:?}", st.phase)),
+            "/var/lib/kron/generations/committed" => Ok(st.committed_generation.to_string()),
+            "/var/lib/kron/generations/trial_mode" => {
+                Ok(Self::trial_mode_display(st.trial_mode.as_deref()))
+            }
+            "/var/lib/kron/layers/profile" => Ok(st.profile),
+            "/var/lib/kron/layers/secret_fingerprint" => Ok(st.secret_fingerprint),
+            "/var/log/kron/events/latest" => Ok(self.format_latest_event()),
+            "/var/log/kron/events/count" => Ok(self.node.event_count().to_string()),
+            "/var/log/kron/events/list" => {
                 let events = self.node.events();
                 if events.is_empty() {
                     Ok("(no events yet)".to_string())
@@ -391,66 +471,79 @@ impl ShellState {
 
         let info = match path {
             "/" => "path=/ kind=directory domain=root rollback=n/a".to_string(),
-            "/state" => {
-                "path=/state kind=directory domain=node_state rollback=monotonic_preserved"
+            "/etc/kron" => "path=/etc/kron kind=directory domain=config writable=false".to_string(),
+            "/etc/kron/node_id" => {
+                "path=/etc/kron/node_id kind=entry dir=/etc/kron layer=immutable writable=false rollback=preserved"
                     .to_string()
             }
-            "/state/node_id" => {
-                "path=/state/node_id kind=entry dir=/state layer=immutable writable=false rollback=preserved"
+            "/etc/kron/autonomy" => {
+                "path=/etc/kron/autonomy kind=entry dir=/etc/kron layer=policy writable=false rollback=preserved"
                     .to_string()
             }
-            "/state/healthy" => {
-                "path=/state/healthy kind=entry dir=/state layer=node_state writable=true rollback=preserved"
+            "/run/kron" => {
+                "path=/run/kron kind=directory domain=runtime rollback=monotonic_preserved"
                     .to_string()
             }
-            "/state/autonomy" => {
-                "path=/state/autonomy kind=entry dir=/state layer=autonomy writable=false rollback=evaluated_on_demand"
+            "/run/kron/healthy" => {
+                "path=/run/kron/healthy kind=entry dir=/run/kron layer=node_state writable=true rollback=preserved"
                     .to_string()
             }
-            "/state/monotonic_counter" => {
-                "path=/state/monotonic_counter kind=entry dir=/state layer=irreversible writable=false rollback=advance_only"
+            "/run/kron/monotonic_counter" => {
+                "path=/run/kron/monotonic_counter kind=entry dir=/run/kron layer=irreversible writable=false rollback=advance_only"
                     .to_string()
             }
-            "/generations" => {
-                "path=/generations kind=directory domain=generation_lifecycle rollback=revert_trial"
+            "/run/kron/load_sample" => {
+                "path=/run/kron/load_sample kind=entry dir=/run/kron layer=metabolic writable=true rollback=flush"
                     .to_string()
             }
-            "/generations/phase" => {
-                "path=/generations/phase kind=entry dir=/generations layer=generation_lifecycle writable=false rollback=revert_to_stable"
+            "/run/kron/autonomy" => {
+                "path=/run/kron/autonomy kind=entry dir=/run/kron layer=autonomy writable=false rollback=evaluated_on_demand"
                     .to_string()
             }
-            "/generations/committed_generation" => {
-                "path=/generations/committed_generation kind=entry dir=/generations layer=generation_lifecycle writable=false rollback=preserved"
+            "/run/kron/boot" | "/run/kron/ui" => format!(
+                "path={path} kind=entry dir=/run/kron layer=runtime writable=false rollback=preserved"
+            ),
+            "/run/kron/services" => {
+                "path=/run/kron/services kind=directory domain=services writable=false".to_string()
+            }
+            "/var/lib/kron/generations" => {
+                "path=/var/lib/kron/generations kind=directory domain=generation_lifecycle rollback=revert_trial"
                     .to_string()
             }
-            "/generations/trial_mode" => {
-                "path=/generations/trial_mode kind=entry dir=/generations layer=generation_bound writable=false rollback=revert_to_committed"
+            "/var/lib/kron/generations/phase" => {
+                "path=/var/lib/kron/generations/phase kind=entry dir=/var/lib/kron/generations layer=generation_lifecycle writable=false rollback=revert_to_stable"
                     .to_string()
             }
-            "/layers" => {
-                "path=/layers kind=directory domain=three_layer_boundary generation=revert metabolic=flush irreversible=immutable"
+            "/var/lib/kron/generations/committed" => {
+                "path=/var/lib/kron/generations/committed kind=entry dir=/var/lib/kron/generations layer=generation_lifecycle writable=false rollback=preserved"
                     .to_string()
             }
-            "/layers/profile" => {
-                "path=/layers/profile kind=entry dir=/layers layer=generation_bound writable=false rollback=revert_to_committed"
+            "/var/lib/kron/generations/trial_mode" => {
+                "path=/var/lib/kron/generations/trial_mode kind=entry dir=/var/lib/kron/generations layer=generation_bound writable=false rollback=revert_to_committed"
                     .to_string()
             }
-            "/layers/load_sample" => {
-                "path=/layers/load_sample kind=entry dir=/layers layer=metabolic writable=true rollback=flush"
+            "/var/lib/kron/layers" => {
+                "path=/var/lib/kron/layers kind=directory domain=three_layer_boundary generation=revert metabolic=flush irreversible=immutable"
                     .to_string()
             }
-            "/layers/secret_fingerprint" => {
-                "path=/layers/secret_fingerprint kind=entry dir=/layers layer=irreversible writable=false rollback=immutable"
+            "/var/lib/kron/layers/profile" => {
+                "path=/var/lib/kron/layers/profile kind=entry dir=/var/lib/kron/layers layer=generation_bound writable=false rollback=revert_to_committed"
                     .to_string()
             }
-            "/events" => format!(
-                "path=/events kind=directory domain=event_log count={} capacity={} dropped={} writable=false rollback=monotonic_append",
+            "/var/lib/kron/layers/secret_fingerprint" => {
+                "path=/var/lib/kron/layers/secret_fingerprint kind=entry dir=/var/lib/kron/layers layer=irreversible writable=false rollback=immutable"
+                    .to_string()
+            }
+            "/var/log/kron/events" => format!(
+                "path=/var/log/kron/events kind=directory domain=event_log count={} capacity={} dropped={} writable=false rollback=monotonic_append",
                 self.node.event_count(),
                 self.node.event_capacity(),
                 self.node.dropped_events()
             ),
-            "/events/latest" | "/events/count" | "/events/list" => format!(
-                "path={path} kind=entry dir=/events layer=event_log writable=false rollback=monotonic_append"
+            "/var/log/kron/events/latest"
+            | "/var/log/kron/events/count"
+            | "/var/log/kron/events/list" => format!(
+                "path={path} kind=entry dir=/var/log/kron/events layer=event_log writable=false rollback=monotonic_append"
             ),
             "/proc" => {
                 "path=/proc kind=directory domain=linux_proc writable=false rollback=external_source"
@@ -459,11 +552,11 @@ impl ShellState {
             "/proc/loadavg" | "/proc/meminfo" => format!(
                 "path={path} kind=entry dir=/proc layer=linux_proc writable=false rollback=external_source"
             ),
-            "/peers" => {
+            "/var/lib/kron/peers" => {
                 let policy = AutonomyPolicy::default();
                 let stale = self.node.stale_peers(policy.peer_stale_window).len();
                 format!(
-                    "path=/peers kind=directory domain=peer_cluster count={} stale={} writable=false rollback=external_observation",
+                    "path=/var/lib/kron/peers kind=directory domain=peer_cluster count={} stale={} writable=false rollback=external_observation",
                     self.node.peer_count(),
                     stale
                 )
@@ -472,6 +565,7 @@ impl ShellState {
                 "path=/tmp kind=directory domain=scratch_tmp entries={} writable=true rollback=session_volatile",
                 self.tmp.len()
             ),
+            _ if self.is_dir(path) => format!("path={path} kind=directory domain=fhs_skeleton"),
             _ => {
                 if let Some(name) = Self::tmp_entry_name(path)
                     && let Some(content) = self.tmp.get(name)
@@ -486,7 +580,7 @@ impl ShellState {
                     let policy = AutonomyPolicy::default();
                     let seq = self.node.status().monotonic_counter;
                     format!(
-                        "path={path} kind=entry dir=/peers layer=peer_observation writable=false last_seen_seq={} stale={} rollback=external_observation",
+                        "path={path} kind=entry dir=/var/lib/kron/peers layer=peer_observation writable=false last_seen_seq={} stale={} rollback=external_observation",
                         peer.last_seen_seq,
                         peer.is_stale(seq, policy.peer_stale_window)
                     )
@@ -619,7 +713,7 @@ impl ShellState {
 
         let path = Self::normalize_entry_alias(&resolved).to_string();
         match path.as_str() {
-            "/state/healthy" => match value.as_str() {
+            "/run/kron/healthy" => match value.as_str() {
                 "true" => {
                     self.node.set_healthy(true);
                     Ok("healthy=true".to_string())
@@ -630,14 +724,14 @@ impl ShellState {
                 }
                 _ => Err(CommandError::new(
                     2,
-                    format!("write: /state/healthy expects 'true' or 'false' (got '{value}')"),
+                    format!("write: /run/kron/healthy expects 'true' or 'false' (got '{value}')"),
                 )),
             },
-            "/layers/load_sample" => {
+            "/run/kron/load_sample" => {
                 let sample = value.parse::<u32>().map_err(|_| {
                     CommandError::new(
                         2,
-                        format!("write: /layers/load_sample expects u32 (got '{value}')"),
+                        format!("write: /run/kron/load_sample expects u32 (got '{value}')"),
                     )
                 })?;
                 self.node.record_load(sample);
@@ -714,9 +808,9 @@ impl ShellState {
                     prev_load
                 ))
             }
-            ("load_sample", _) | ("metabolic", _) | (_, "/layers/load_sample") => {
+            ("load_sample", _) | ("metabolic", _) | (_, "/run/kron/load_sample") => {
                 let prev = self.node.flush_load();
-                Ok(format!("reset /layers/load_sample (was {prev:?})"))
+                Ok(format!("reset /run/kron/load_sample (was {prev:?})"))
             }
             ("tmp", _) | (_, "/tmp") => {
                 let count = self.tmp.len();
@@ -2008,20 +2102,20 @@ mod tests {
     fn path_resolution_handles_root_relative_dot_and_parent() {
         let mut shell = ShellState::new();
         assert_eq!(shell.resolve_path(None), "/");
-        assert_eq!(shell.resolve_path(Some("state")), "/state");
+        assert_eq!(shell.resolve_path(Some("run/kron")), "/run/kron");
         assert_eq!(
-            shell.resolve_path(Some("/layers/./load_sample")),
-            "/layers/load_sample"
+            shell.resolve_path(Some("/run/kron/./load_sample")),
+            "/run/kron/load_sample"
         );
         assert_eq!(shell.resolve_path(Some("..")), "/");
 
-        let (_, code, _, _) = run(&mut shell, "cd state");
+        let (_, code, _, _) = run(&mut shell, "cd /run/kron");
         assert_eq!(code, 0);
-        assert_eq!(shell.cwd, "/state");
-        assert_eq!(shell.resolve_path(Some("healthy")), "/state/healthy");
+        assert_eq!(shell.cwd, "/run/kron");
+        assert_eq!(shell.resolve_path(Some("healthy")), "/run/kron/healthy");
         assert_eq!(
-            shell.resolve_path(Some("../events/latest")),
-            "/events/latest"
+            shell.resolve_path(Some("../../var/log/kron/events/latest")),
+            "/var/log/kron/events/latest"
         );
         assert_eq!(shell.resolve_path(Some("../../tmp/note")), "/tmp/note");
     }
@@ -2033,10 +2127,9 @@ mod tests {
         let (_, code, out, err) = run(&mut shell, "ls");
         assert_eq!(code, 0);
         assert!(err.is_empty());
-        assert!(out.contains("state/"));
-        assert!(out.contains("generations/"));
-        assert!(out.contains("layers/"));
-        assert!(out.contains("events/"));
+        assert!(out.contains("etc/"));
+        assert!(out.contains("run/"));
+        assert!(out.contains("var/"));
         assert!(out.contains("proc/"));
         assert!(out.contains("tmp/"));
 
@@ -2049,36 +2142,36 @@ mod tests {
         assert!(err.contains("no such directory"));
         assert_eq!(shell.cwd, "/");
 
-        let (_, code, _, err) = run(&mut shell, "cd /state/healthy");
+        let (_, code, _, err) = run(&mut shell, "cd /run/kron/healthy");
         assert_eq!(code, 1);
         assert!(err.contains("not a directory"));
 
-        let (_, code, _, _) = run(&mut shell, "cd /state");
+        let (_, code, _, _) = run(&mut shell, "cd /run/kron");
         assert_eq!(code, 0);
         let (_, code, out, _) = run(&mut shell, "cat healthy");
         assert_eq!(code, 0);
         assert_eq!(out.trim(), "true");
 
-        let (_, code, out, _) = run(&mut shell, "stat /layers/load_sample");
+        let (_, code, out, _) = run(&mut shell, "stat /run/kron/load_sample");
         assert_eq!(code, 0);
         assert!(out.contains("layer=metabolic"));
         assert!(out.contains("rollback=flush"));
 
-        let (_, code, out, _) = run(&mut shell, "tree /state");
+        let (_, code, out, _) = run(&mut shell, "tree /etc/kron");
         assert_eq!(code, 0);
         assert!(out.contains("├── node_id"));
-        assert!(out.contains("└── monotonic_counter"));
+        assert!(out.contains("└── autonomy"));
 
-        let (_, code, out, _) = run(&mut shell, "find /generations");
+        let (_, code, out, _) = run(&mut shell, "find /var/lib/kron/generations");
         assert_eq!(code, 0);
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(
             lines,
             vec![
-                "/generations",
-                "/generations/phase",
-                "/generations/committed_generation",
-                "/generations/trial_mode",
+                "/var/lib/kron/generations",
+                "/var/lib/kron/generations/phase",
+                "/var/lib/kron/generations/committed",
+                "/var/lib/kron/generations/trial_mode",
             ]
         );
     }
@@ -2104,11 +2197,11 @@ mod tests {
         assert!(out.contains("layer=scratch_tmp"));
         assert!(out.contains("bytes=16"));
 
-        let (_, code, _, err) = run(&mut shell, "write /state/monotonic_counter 999");
+        let (_, code, _, err) = run(&mut shell, "write /run/kron/monotonic_counter 999");
         assert_eq!(code, 1);
         assert!(err.contains("read-only"));
 
-        let (_, code, _, err) = run(&mut shell, "rm /state/healthy");
+        let (_, code, _, err) = run(&mut shell, "rm /run/kron/healthy");
         assert_eq!(code, 1);
         assert!(err.contains("protected or read-only"));
 
@@ -2118,14 +2211,14 @@ mod tests {
         assert_eq!(code, 1);
         assert!(err.contains("No such entry"));
 
-        let (_, code, _, _) = run(&mut shell, "write /layers/load_sample 88");
+        let (_, code, _, _) = run(&mut shell, "write /run/kron/load_sample 88");
         assert_eq!(code, 0);
         let (_, code, _, _) = run(&mut shell, "write /tmp/a 1");
         assert_eq!(code, 0);
 
         let (_, code, _, _) = run(&mut shell, "reset load_sample");
         assert_eq!(code, 0);
-        let (_, code, out, _) = run(&mut shell, "cat /layers/load_sample");
+        let (_, code, out, _) = run(&mut shell, "cat /run/kron/load_sample");
         assert_eq!(code, 0);
         assert_eq!(out.trim(), "none");
         assert_eq!(shell.tmp.get("a").map(String::as_str), Some("1"));
@@ -2160,14 +2253,14 @@ mod tests {
         assert!(out.contains("gen=1"));
         assert!(out.contains("profile=profile-low-latency"));
 
-        let (_, code, out, _) = run(&mut shell, "cat /events/count");
+        let (_, code, out, _) = run(&mut shell, "cat /var/log/kron/events/count");
         assert_eq!(code, 0);
         assert_eq!(out.trim(), "5");
 
         let (_, code, out, _) = run(&mut shell, "events drain");
         assert_eq!(code, 0);
         assert!(out.contains("TrialCommitted"));
-        let (_, code, out, _) = run(&mut shell, "cat /events/count");
+        let (_, code, out, _) = run(&mut shell, "cat /var/log/kron/events/count");
         assert_eq!(code, 0);
         assert_eq!(out.trim(), "0");
 
@@ -2212,7 +2305,11 @@ mod tests {
 
     #[test]
     fn line_buffer_history_navigation_preserves_draft_and_bounds() {
-        let history = vec!["pwd".to_string(), "cd /state".to_string(), "ls".to_string()];
+        let history = vec![
+            "pwd".to_string(),
+            "cd /run/kron".to_string(),
+            "ls".to_string(),
+        ];
         let mut buf = LineBuffer::new();
         for ch in "st".chars() {
             buf.insert_char(ch);
@@ -2222,26 +2319,23 @@ mod tests {
         assert_eq!(buf.as_string(), "ls");
 
         assert!(buf.history_up(&history));
-        assert_eq!(buf.as_string(), "cd /state");
+        assert_eq!(buf.as_string(), "cd /run/kron");
 
         assert!(buf.history_up(&history));
         assert_eq!(buf.as_string(), "pwd");
 
-        // At oldest entry: further Up does nothing
         assert!(!buf.history_up(&history));
         assert_eq!(buf.as_string(), "pwd");
 
         assert!(buf.history_down(&history));
-        assert_eq!(buf.as_string(), "cd /state");
+        assert_eq!(buf.as_string(), "cd /run/kron");
 
         assert!(buf.history_down(&history));
         assert_eq!(buf.as_string(), "ls");
 
-        // Past newest entry: restores draft
         assert!(buf.history_down(&history));
         assert_eq!(buf.as_string(), "st");
 
-        // Further Down does nothing
         assert!(!buf.history_down(&history));
         assert_eq!(buf.as_string(), "st");
     }
@@ -2339,33 +2433,27 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(out.trim(), "(no matching events)");
 
-        let (_, code, out, _) = run(&mut shell, "ls /events");
+        let (_, code, out, _) = run(&mut shell, "ls /var/log/kron/events");
         assert_eq!(code, 0);
         assert!(out.contains("count=7"));
         assert!(out.contains("capacity=256"));
         assert!(out.contains("dropped=0"));
 
-        let (_, code, out, _) = run(&mut shell, "stat /events");
+        let (_, code, out, _) = run(&mut shell, "stat /var/log/kron/events");
         assert_eq!(code, 0);
         assert!(out.contains("count=7"));
         assert!(out.contains("dropped=0"));
 
-        // Error cases
-        let (_, code, _, err) = run(&mut shell, "events --kind");
-        assert_eq!(code, 2);
-        assert!(err.contains("requires a kind value"));
-
-        let (_, code, _, err) = run(&mut shell, "events --kind bogus");
-        assert_eq!(code, 2);
-        assert!(err.contains("unknown kind"));
-
-        let (_, code, _, err) = run(&mut shell, "events drain --kind load");
-        assert_eq!(code, 2);
-        assert!(err.contains("cannot be combined"));
-
-        let (_, code, _, err) = run(&mut shell, "events unknown_flag");
-        assert_eq!(code, 2);
-        assert!(err.contains("usage: events"));
+        for (cmd, needle) in [
+            ("events --kind", "requires a kind value"),
+            ("events --kind bogus", "unknown kind"),
+            ("events drain --kind load", "cannot be combined"),
+            ("events unknown_flag", "usage: events"),
+        ] {
+            let (_, code, _, err) = run(&mut shell, cmd);
+            assert_eq!(code, 2);
+            assert!(err.contains(needle));
+        }
     }
 
     #[test]
@@ -2373,7 +2461,6 @@ mod tests {
         let dir = unique_temp_dir("kron-proc-edge");
         let mut shell = ShellState::with_proc_root(&dir);
 
-        // Missing files fail cleanly
         let (_, code, _, err) = run(&mut shell, "sample-load");
         assert_eq!(code, 1);
         assert!(err.contains("sample-load error"));
@@ -2382,7 +2469,6 @@ mod tests {
         assert_eq!(code, 1);
         assert!(err.contains("sample-mem error"));
 
-        // Boundary 0% and 100% memory usage + clamping when MemAvailable > MemTotal
         std::fs::write(
             dir.join("meminfo"),
             "MemTotal: 1000 kB\nMemAvailable: 1000 kB\n",
@@ -2412,7 +2498,6 @@ mod tests {
         assert_eq!(code, 0);
         assert!(out.contains("load_sample=0%"));
 
-        // Zero MemTotal / missing value / missing field
         std::fs::write(dir.join("meminfo"), "MemTotal: 0 kB\nMemAvailable: 0 kB\n")
             .expect("write zero MemTotal");
         let (_, code, _, err) = run(&mut shell, "sample-mem");
@@ -2431,7 +2516,6 @@ mod tests {
         assert_eq!(code, 1);
         assert!(err.contains("MemAvailable not found"));
 
-        // Loadavg boundary: 0.00, huge value clamped to u32::MAX, negative, NaN, empty
         std::fs::write(dir.join("loadavg"), "0.00 0.00 0.00 1/1 1\n").expect("write zero load");
         let (_, code, out, _) = run(&mut shell, "sample-load");
         assert_eq!(code, 0);
@@ -2457,36 +2541,33 @@ mod tests {
     fn peers_vfs_and_autonomy_commands_work_end_to_end() {
         let mut shell = ShellState::new();
 
-        // Empty peers
         let (_, code, out, _) = run(&mut shell, "peers");
         assert_eq!(code, 0);
         assert_eq!(out.trim(), "(no peers registered)");
 
-        // Register peers
         let (_, code, out, _) = run(&mut shell, "peer-update peer-a true 1 20");
         assert_eq!(code, 0);
         assert!(out.contains("peer-a healthy=true gen=1 load=20"));
 
-        let (_, code, out, _) = run(&mut shell, "ls /peers");
+        let (_, code, out, _) = run(&mut shell, "ls /var/lib/kron/peers");
         assert_eq!(code, 0);
         assert!(out.contains("peer-a"));
 
-        let (_, code, _, _) = run(&mut shell, "cd /peers");
+        let (_, code, _, _) = run(&mut shell, "cd /var/lib/kron/peers");
         assert_eq!(code, 0);
         let (_, code, out, _) = run(&mut shell, "cat peer-a");
         assert_eq!(code, 0);
         assert!(out.contains("committed_generation=1"));
         assert!(out.contains("load_sample=20"));
 
-        let (_, code, out, _) = run(&mut shell, "stat /peers/peer-a");
+        let (_, code, out, _) = run(&mut shell, "stat /var/lib/kron/peers/peer-a");
         assert_eq!(code, 0);
         assert!(out.contains("layer=peer_observation"));
 
-        let (_, code, out, _) = run(&mut shell, "cat /state/autonomy");
+        let (_, code, out, _) = run(&mut shell, "cat /run/kron/autonomy");
         assert_eq!(code, 0);
         assert!(out.contains("action=Maintain"));
 
-        // Local overload -> autonomy eval recommends offload trial, step executes it
         run(&mut shell, "load 92");
         let (_, code, out, _) = run(&mut shell, "autonomy");
         assert_eq!(code, 0);
@@ -2497,31 +2578,26 @@ mod tests {
         assert!(out.contains("phase=Trial"));
         assert!(out.contains("profile=profile-offload-peer-a"));
 
-        // Load stabilizes -> autonomy step commits trial
         run(&mut shell, "load 25");
         let (_, code, out, _) = run(&mut shell, "autonomy step");
         assert_eq!(code, 0);
         assert!(out.contains("action=CommitTrial"));
         assert!(out.contains("phase=Stable gen=1"));
 
-        // Stale peer check using window 0 after tick
         run(&mut shell, "tick 2");
         let (_, code, out, _) = run(&mut shell, "peers stale 0");
         assert_eq!(code, 0);
         assert!(out.contains("peer-a"));
         assert!(out.contains("stale=true"));
 
-        // Event filter for peer & autonomy events
         let (_, code, out, _) = run(&mut shell, "events --kind autonomy");
         assert_eq!(code, 0);
         assert_eq!(out.lines().count(), 2);
 
-        // Remove peer
         let (_, code, out, _) = run(&mut shell, "peer-remove peer-a");
         assert_eq!(code, 0);
         assert!(out.contains("removed peer peer-a"));
 
-        // Error cases
         for (cmd, expected_code) in [
             ("peer-update", 2),
             ("peer-update peer-a maybe", 2),
@@ -2546,7 +2622,6 @@ mod tests {
     fn multi_peer_continuous_scenario_with_rollback_retry_and_events() {
         let mut shell = ShellState::new();
 
-        // Register mixed peers: peer-a (healthy, 35), peer-b (healthy, 10), peer-c (unhealthy, 5)
         run(&mut shell, "peer-update peer-a true 0 35");
         run(&mut shell, "peer-update peer-b true 0 10");
         run(&mut shell, "peer-update peer-c false 0 5");
@@ -2557,7 +2632,6 @@ mod tests {
             "summary: total=3 active=3 healthy=2 unhealthy=1 stale=0 lowest_load_healthy=peer-b"
         ));
 
-        // Overload selects lowest-load healthy peer-b
         run(&mut shell, "load 90");
         let (_, code, out, _) = run(&mut shell, "autonomy eval");
         assert_eq!(code, 0);
@@ -2568,17 +2642,15 @@ mod tests {
         assert_eq!(code, 0);
         assert!(out.contains("phase=Trial"));
 
-        // Sustained load spike during trial -> RollbackTrial
         run(&mut shell, "load 96");
         let (_, code, out, _) = run(&mut shell, "autonomy step");
         assert_eq!(code, 0);
         assert!(out.contains("action=RollbackTrial"));
         assert!(out.contains("phase=Stable gen=0 profile=profile-default"));
-        let (_, code, out, _) = run(&mut shell, "cat /layers/load_sample");
+        let (_, code, out, _) = run(&mut shell, "cat /run/kron/load_sample");
         assert_eq!(code, 0);
         assert_eq!(out.trim(), "none");
 
-        // Advance ticks so peer-b and peer-c go stale, refresh peer-a
         run(&mut shell, "tick 6");
         run(&mut shell, "peer-update peer-a true 0 25");
 
@@ -2588,7 +2660,6 @@ mod tests {
         assert!(out.contains("peer-c"));
         assert!(!out.contains("peer-a"));
 
-        // Re-overload now offloads to peer-a, then stabilizes and commits
         run(&mut shell, "load 88");
         let (_, code, out, _) = run(&mut shell, "autonomy step");
         assert_eq!(code, 0);
@@ -2600,7 +2671,6 @@ mod tests {
         assert!(out.contains("action=CommitTrial"));
         assert!(out.contains("phase=Stable gen=1 profile=profile-offload-peer-a"));
 
-        // If all peers become stale and local node overloads -> overload-brake fallback
         run(&mut shell, "tick 6");
         run(&mut shell, "load 91");
         let (_, code, out, _) = run(&mut shell, "autonomy eval");
@@ -2608,7 +2678,6 @@ mod tests {
         assert!(out.contains("action=BeginTrial(overload-brake)"));
         assert!(out.contains("spare=none"));
 
-        // Verify filtered event history consistency
         let (_, code, out, _) = run(&mut shell, "events --kind rollback");
         assert_eq!(code, 0);
         assert_eq!(out.lines().count(), 1);
@@ -2625,7 +2694,7 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(out.lines().count(), 4);
 
-        let (_, code, out, _) = run(&mut shell, "cat /state/autonomy");
+        let (_, code, out, _) = run(&mut shell, "cat /run/kron/autonomy");
         assert_eq!(code, 0);
         assert!(out.contains("BeginTrial"));
     }
