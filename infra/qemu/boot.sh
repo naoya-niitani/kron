@@ -15,6 +15,9 @@ mkdir -p "${SHARE_DIR}"
 
 KERNEL_IMG="${KERNEL_IMG:-${SCRIPT_DIR}/artifacts/bzImage}"
 INITRAMFS_IMG="${INITRAMFS_IMG:-${SCRIPT_DIR}/artifacts/initramfs.cpio.gz}"
+ROOTFS_IMG="${ROOTFS_IMG:-${SCRIPT_DIR}/artifacts/rootfs.ext4}"
+ROOT_DEV="${ROOT_DEV:-/dev/vda}"
+INIT_BIN="${INIT_BIN:-/bin/sh}"
 MEMORY_MB="${MEMORY_MB:-512}"
 SMP_CPUS="${SMP_CPUS:-2}"
 
@@ -28,13 +31,14 @@ if [[ ! -f "${INITRAMFS_IMG}" ]]; then
   exit 1
 fi
 
+CMDLINE="console=ttyS0 nokaslr"
+
 QEMU_ARGS=(
   -nographic
   -m "${MEMORY_MB}"
   -smp "${SMP_CPUS}"
   -kernel "${KERNEL_IMG}"
   -initrd "${INITRAMFS_IMG}"
-  -append "console=ttyS0 nokaslr"
 )
 
 if [[ -e /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
@@ -42,6 +46,16 @@ if [[ -e /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
 else
   QEMU_ARGS+=(-cpu max)
 fi
+
+if [[ -f "${ROOTFS_IMG}" ]]; then
+  CMDLINE="${CMDLINE} root=${ROOT_DEV} ro init=${INIT_BIN}"
+  QEMU_ARGS+=(
+    -drive "file=${ROOTFS_IMG},if=none,id=kron_root,format=raw"
+    -device "virtio-blk-pci,drive=kron_root"
+  )
+fi
+
+QEMU_ARGS+=(-append "${CMDLINE}")
 
 if [[ -d "${SHARE_DIR}" ]]; then
   QEMU_ARGS+=(
