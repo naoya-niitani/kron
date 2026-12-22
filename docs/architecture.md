@@ -1,88 +1,77 @@
-# kron モジュール構成と将来アーキテクチャ構想
+# kron アーキテクチャとモジュール構成
 
-`kron` の肥大化しつつある `core/src/lib.rs` および `cli/src/main.rs` をクリーンなモジュールへ分割するための構成と、今後の機能拡張・クレート昇格・リリース段階を見据えた将来アーキテクチャ構想を定義します。
-仮想ファイルシステムの階層は [`filesystem.md`](./filesystem.md)、最小ブート・サービス・UI 入口の詳細は [`boot-and-ui.md`](./boot-and-ui.md)、コマンド仕様は [`command.md`](./command.md)、システム全体像と PoC 進捗は [`system.md`](./system.md) / [`poc.md`](./poc.md) を参照してください。
+本ドキュメントは、`kron` の全体アーキテクチャと Rust モジュール境界を定義します。ブート設計は [`vm-architecture.md`](./vm-architecture.md)、IPC 契約は [`krond-ipc.md`](./krond-ipc.md)、Rust デーモン実装方針は [`rust-daemon-architecture.md`](./rust-daemon-architecture.md)、コマンド仕様は [`command.md`](./command.md)、ファイルシステム・ランタイム配置は [`filesystem.md`](./filesystem.md) を参照してください。
 
 ## 1. 設計の基本原則
 
-- **コアロジックと入出力・外部 I/O の分離**: `kron_core` は UI・端末・ネットワーク・実カーネル I/O に依存せず、状態機械・3層データ境界・単調増加カウンタ・イベントバッファ・ピア観測・決定論的自律判断のみを担います。
-- **決定論的高速パスと重い処理の隔離**: 毎回の状態遷移・閾値判定・ロールバックガードは軽量かつ決定論的な経路で完結させ、ローカル AI 推論・実ネットワーク通信・永続化 I/O などの重い処理や揺らぎのある処理は隔離ワーカーや別モジュールへ逃がします。
-- **クレート昇格を見据えたサブモジュール切り分け**: まずは `core` と `cli` の内部モジュールとして責務を明確に切り分け、必要に応じて独立クレートや別バイナリ／デーモンへ切り出しやすい境界線を保ちます。
-- **依存の一方向性**: 上位層（`cli`、将来の `ui` / `net` / `worker`）から下位層（`kron_core`）への参照を一方向とし、循環依存や横同士の過密な結合を避けます。
+* **真実源の一元化**：ノード状態、世代遷移、3 層データ境界、単調増加カウンタ、イベント履歴、ピア鮮度、自律評価は本丸 OS（`rootfs.ext4`）上の常駐デーモン `krond` が直列化保持します。
+* **薄いクライアント**：`kron` CLI はインメモリ状態や擬似 VFS を持たず、Unix ドメインソケット（既定 `/run/kron/krond.sock`）経由で NDJSON リクエストを送信し、テキストまたは JSON を出力します。
+* **OS 標準環境への委譲**：`cli/src/vfs.rs` と `cli/src/commands.rs` の擬似シェル系は廃止対象とし、シェル操作やファイル確認は BusyBox / Coreutils などの OS 標準ツールへ委譲します。
+* **`std` 同期ベースの軽量性**：最小 `rootfs.ext4`（`musl` ビルド想定）への同梱を見据え、非同期ランタイムを避けて `std::os::unix::net::UnixListener` と `std::sync` で構成します。
+* **依存の一方向性**：`kron-core`（最下層）→ `kron-ipc`（ワイヤ契約）→ `krond` / `kron`（バイナリ層）の順で参照し、循環依存を防ぎます。
 
-## 2. 現在の分割対象モジュール構成
+## 2. 3 層システム境界
 
-### 2.1 `core`（`kron_core`）
+```mermaid
+flowchart LR
+    subgraph Host["ホスト側"]
+        UI["Web UI / ブリッジ"]
+    end
+
+    subgraph VM["QEMU VM（rootfs.ext4 本丸）"]
+        Init["/sbin/init"]
+        Krond["krond（常駐デーモン・Single Writer）"]
+        Core["kron-core（状態機械・不変条件）"]
+        Kron["kron CLI（薄いクライアント）"]
+        Sock["/run/kron/krond.sock (tmpfs)"]
+
+        Init --> Krond
+        Krond --> Core
+        Krond --- Sock
+        Kron -->|NDJSON| Sock
+    end
+
+    UI <-->|virtfs / 操作口| VM
+```
+
+## 3. モジュール・バイナリ構成
+
+### 3.1 `core/`（`kron-core` ライブラリ）
 
 | ファイル | 主な責務 |
 | --- | --- |
-| `core/src/lib.rs` | モジュール宣言と公開 API の再エクスポート、`NodeCore` 本体（初期化、世代遷移、イベント記録・クエリ、各サブモジュールへの委譲）、中核不変条件テスト |
-| `core/src/types.rs` | `GenerationPhase`、`NodeStatus`、`CoreEventKind`、`EventKindFilter`、`EventRecord` などの基本型とフィルタ変換 |
-| `core/src/boundary.rs` | 世代連動・代謝・秘匿／不可逆の 3 層データ境界と不変条件（`GenerationBound`、`Metabolic`、`IrreversibleCounter`、`IrreversibleSecret`） |
-| `core/src/peers.rs` | `PeerState`、`PeerClusterSummary` と、ピア登録・削除・鮮度（`staleness` / `is_stale`）・集約・最小負荷健全ピア選定 |
-| `core/src/autonomy.rs` | `AutonomyPolicy`、`AutonomyAction`、`AutonomyDecision` と、決定論的な `evaluate_autonomy` / `step_autonomy` |
-| `core/src/boot.rs` | 最小ブート段階、最小サービス群の状態管理、UI 入口状態のモデルと遷移ロジック（詳細は [`boot-and-ui.md`](./boot-and-ui.md)） |
+| `core/src/lib.rs` | 公開 API、`NodeCore` 本体、状態遷移・イベント記録・スナップショット生成 |
+| `core/src/types.rs` | `GenerationPhase`、`NodeStatus`、`CoreEventKind`、`EventRecord` 等の基本型 |
+| `core/src/boundary.rs` | 世代連動・代謝・秘匿／不可逆の 3 層データ境界と不変条件 |
+| `core/src/peers.rs` | ピア観測、鮮度（`staleness` / `is_stale`）、集約、最小負荷健全ピア選定 |
+| `core/src/autonomy.rs` | `AutonomyPolicy` と決定論的な自律評価・遷移 |
 
-### 2.2 `cli`（`kron_cli`）
+### 3.2 `ipc/`（`kron-ipc` ライブラリ・計画）
 
 | ファイル | 主な責務 |
 | --- | --- |
-| `cli/src/main.rs` | `ShellState`、`CommandError`、`CommandAction`、単発／対話実行エントリポイント、CLI 全体の通しテスト |
-| `cli/src/vfs.rs` | Debian / FHS 準拠の仮想ファイルシステム（パス解決・正規化、`ls` / `cd` / `cat` / `stat` / `tree` / `find` / `touch` / `write` / `rm` / `reset`） |
-| `cli/src/telemetry.rs` | `/proc/loadavg`、`/proc/meminfo` などのカーネル観測ソース読み取りと値変換・整形 |
-| `cli/src/tty.rs` | Linux raw mode 端末制御、UTF-8／エスケープシーケンス解釈、履歴編集、非 TTY フォールバック |
-| `cli/src/commands.rs` | サブコマンドのパースとディスパッチ（世代・観測・イベント・ピア・自律・ブート・サービス・UI 等） |
+| `ipc/src/lib.rs` | NDJSON リクエスト／レスポンス型、エラーコード、送受信ヘルパ |
+| `ipc/src/path.rs` | ソケットパス解決（`KRON_SOCK`、既定 `/run/kron/krond.sock`）とタイムアウト設定 |
 
-## 3. テスト配置の方針
+### 3.3 `cli/`（バイナリ群・移行対象）
 
-- **モジュール単位の純粋ロジック・パーサテスト**: 各サブモジュールの `#[cfg(test)] mod tests` に配置し、境界条件、鮮度判定、ポリシー評価、パス正規化、`/proc` パース、TTY ライン編集などの単体挙動を検証します。
-- **連続シナリオ・エンドツーエンド確認**: 複数ピア＋世代遷移＋ロールバック・再試行・コミット＋イベント履歴が絡む連続シナリオや、CLI コマンド・仮想 FS の通しテストは `lib.rs` / `main.rs`（または `tests/`）に集約して流れを追いやすくします。
-
-## 4. 将来的な拡張モジュール・クレート構想
-
-PoC の進展に応じて、以下の領域を段階的にモジュールまたは独立クレートとして追加・分離します。
-
-| 領域・モジュール／クレート | 役割と境界 |
-| --- | --- |
-| `core/src/ledger.rs`（または専用クレート） | 追記型ハッシュチェーン台帳と改ざん検知の純粋検証ロジック |
-| `worker/`（隔離ワーカー） | ローカル AI 推論や重い I/O を非同期・別系統で実行し、タイムアウトや異常時は安全ガードとフォールバック／ロールバックへ連携 |
-| `net/`（ノード間通信・余剰共有） | 実ネットワーク越しの 2 ノード間通信、ピア状態同期、負荷余剰共有トランスポート |
-| `ui/`（端末 UI / 軽量デスクトップ UI） | `kron_core` のスナップショットを参照し、画面描画やユーザー操作をディスパッチする UI 入口 |
-| `infra/`・`tools/` | 最小 Linux カーネルブート検証、コンテナ／イメージ構築、開発・テスト支援スクリプト |
-
-## 5. 今後の実施順序
-
-1. **モジュール分割の実施（優先）**: 既存の挙動と FHS VFS テストを維持したまま、`core` と `cli` を第 2 章の構成へ分割し、`cargo fmt --check`・`cargo clippy --workspace --all-targets`・`cargo test --workspace` を確認します。
-2. **ブート／サービス／UI 入口の動的連動**: [`boot-and-ui.md`](./boot-and-ui.md) に沿って `core/src/boot.rs` と `/run/kron/boot`・`/run/kron/services`・`/run/kron/ui` の状態遷移を連動させ、コマンド・テストを追加します。
-3. **拡張領域の段階的追加**: 実ノード通信、隔離ワーカー／ローカル AI 推論、追記型ハッシュチェーン台帳、最小 Linux ブート検証を 1 テーマずつマイクロ反復で進めます。
-
-## 6. リリース時モジュール・パッケージ構成構想
-
-`kron` が PoC や初期モジュール分割を経て、分散自律クライアント OS として配布・運用できるリリース段階へ到達した際の想定パッケージ・モジュール構成です。中核の堅牢さを維持しつつ、周辺機能やシステム統合を独立パッケージ／バイナリへ段階的に切り出せるようにします。
-
-### 6.1 リリース時の設計軸
-
-- **中核は小さく・壊れにくく、周辺は差し替え可能に**: 世代遷移、3層データ境界、単調増加カウンタ、決定論的自律判断の基本ガードは中核ライブラリに閉じ込め、UI・推論・通信・OS 統合の変更が中核を揺さぶらないようにします。
-- **FHS 配置とパッケージ責務の対応付け**: `/etc/kron`、`/run/kron`、`/var/lib/kron`、`/var/log/kron`、`/usr/bin`、`/usr/lib` など、Debian / FHS 上の置き場と各パッケージの役割を整合させます。
-- **段階的昇格**: 初期から過剰な分割を行わず、内部モジュールとして境界を検証してから独立クレート・デーモン・システムパッケージへ昇格させます。
-
-### 6.2 想定パッケージ／モジュール群
-
-| 領域 | 想定パッケージ／モジュール | 主な責務 |
+| パス | 状態 | 主な責務 |
 | --- | --- | --- |
-| **コア・状態・台帳** | `kron-core` | ノード状態、世代遷移（`Stable` / `Trial` / `Rollback`）、3層データ境界、単調増加カウンタ、イベントリングバッファ、ピア鮮度／集約、決定論的 `AutonomyPolicy` |
-| **コア・状態・台帳** | `kron-ledger` | 追記型ハッシュチェーン台帳、改ざん検知、世代・イベント履歴の整合性検証 |
-| **実行制御・分散・推論** | `kron-daemon`（`krond`） | ノードライフサイクル・ブート／サービス状態管理、自律ループのスケジューリング、ローカル IPC／仮想 FS 状態の調停 |
-| **実行制御・分散・推論** | `kron-worker` | ローカル AI 推論や重い I/O・集計を隔離・別系統で実行し、タイムアウトや異常をコアのガードレールへ返却 |
-| **実行制御・分散・推論** | `kron-net` | 実ネットワーク越しの複数ノード間通信、ピア状態同期、負荷余剰共有・オフロード、通信断／遅延時フォールバック |
-| **観測・OS／ブート統合** | `kron-telemetry` | `/proc/loadavg`、`/proc/meminfo` やカーネル／ハードウェア指標の収集・正規化と供給 |
-| **観測・OS／ブート統合** | `kron-boot` / システム統合群 | 最小 Linux ブートシーケンス、サービスユニット定義、カーネル／デバイス連携、Debian パッケージングやイメージ生成 |
-| **UI・運用ツール** | `kron-cli`（`kron`） | FHS 準拠の仮想ファイルシステム操作、コマンド実行、生端末ライン編集、スクリプト・自動化向け単発実行 |
-| **UI・運用ツール** | `kron-ui` | TUI / 軽量デスクトップ UI 入口（状態可視化や操作コマンドの送信） |
-| **UI・運用ツール** | `kron-diag` / `kron-ctl` | 障害調査、台帳検証、スナップショット収集、復旧支援などの運用・トラブルシュート用ツール |
+| `cli/src/bin/krond.rs`（計画） | 追加 | `UnixListener` 待ち受け、直列実行、残留ソケット回収、シグナル後始末 |
+| `cli/src/bin/kron.rs`（計画） | 追加 | 引数パース、IPC 送信、テキスト／`--json` 出力 |
+| `cli/src/telemetry.rs` | 維持／移管 | `/proc/loadavg`、`/proc/meminfo` の観測と正規化 |
+| `cli/src/tty.rs` | 維持（任意） | ローカル TTY 補助（非 IPC 経路） |
+| `cli/src/vfs.rs` | **廃止対象** | 擬似 VFS。OS 標準環境へ委譲後に削除 |
+| `cli/src/commands.rs` | **廃止対象** | 過渡期ディスパッチャ。`kron-ipc` / `kron.rs` へ移行後に削除 |
+| `cli/src/tui.rs` | **廃止／退避対象** | 罫線 TUI。ホスト側 Web UI へ移行 |
 
-### 6.3 依存関係の階層ルール
+## 4. テストと検証の階層
 
-- **最下層**: `kron-core`（および `kron-ledger`）を置き、外部 I/O や UI・ネットワーク・推論エンジンから切り離します。
-- **中間層**: `kron-telemetry`、`kron-worker`、`kron-net` は `kron-core` の型・トレイトに依存し、それぞれの外部／重量級処理を担当します。
-- **最上層（エントリ・運用）**: `kron-daemon`、`kron-cli`、`kron-ui`、`kron-diag` / `kron-ctl` が下位層を束ね、循環依存を防ぎます。
+* **ユニットテスト（`core` / `ipc`）**：状態遷移、不変条件、NDJSON パース、エラーコード変換を `cargo test` で検証します。
+* **ホスト結合テスト**：一時ディレクトリ上の Unix ソケットで `krond` を起動し、連続コマンド・`SIGTERM`・残留ソケット回収を確認します。
+* **VM 結合テスト**：`switch_root` 後の本丸で `krond` 常駐を確認し、`kron tick 1 && kron status` と `kron --json status` を検証します。
+
+## 5. 将来拡張の境界
+
+* **永続スナップショット**：`rw` / `overlayfs` / 別 `virtio-blk` 領域を確保した段階で、一時ファイル＋`rename` によるアトミック保存を `krond` へ追加します。
+* **台帳・分散通信・隔離ワーカー**：単一ノードの `krond`＋`kron` 安定後に、追記型台帳、ピア同期トランスポート、重量級推論ワーカーを別モジュール／クレートとして接続します。

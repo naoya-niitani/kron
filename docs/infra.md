@@ -1,58 +1,54 @@
-# インフラ構想・VM／コンテナ計画
+# インフラ構想・QEMU VM／コンテナ計画
 
-> **目的：** `kron` において、高速なローカル／コンテナ開発と、最小 Linux VM でのブート検証・マルチノード実験・障害／拡張テストをどう切り分けるかを整理し、15〜30分のマイクロ反復を止めずに進めるための基盤方針を定めます。
+> **目的：** `kron` において、高速なローカル／コンテナ開発と、QEMU/KVM による最小 Linux VM（`initramfs` → `switch_root` → `rootfs.ext4`）でのブート・デーモン検証をどう切り分けるかを整理し、反復を止めずに進めるための基盤方針を定めます。ブート設計は [`vm-architecture.md`](./vm-architecture.md)、IPC 契約は [`krond-ipc.md`](./krond-ipc.md)、Rust 構成は [`rust-daemon-architecture.md`](./rust-daemon-architecture.md) を参照してください。
 
 ## 1. 位置づけと役割分担
 
-`kron` は **Rust** と **Linux カーネル** を土台とした、ノード中心の OS および自律分散基盤です。最初から毎回重い VM や ISO ビルドを回すのではなく、検証の目的に応じてインフラのレイヤーを分けます。
-
-* **高速な開発ループ（ホスト／Docker コンテナ）：** 純粋なステートマシン、3層データ境界、単調増加カウンタの不変条件、FHS 準拠の仮想ファイルシステム操作、CLI の挙動などをワークスペース環境で素早く検証します。
-* **ブート・サービス検証（単一の最小 Linux VM）：** ブート段階や最小サービス群、FHS／システム寄りの挙動を実環境に近い形で確かめる際、軽量な Linux VM の中で Rust バイナリを動かし、カーネル・コンソール・ネットワークの反応を確認します。
-* **分散・障害実験（マルチノード／隔離環境）：** 単一ノードの土台が固まったあと、直接のピア通信、余剰共有、ネットワーク遅延や切断、隔離ワーカー／拡張領域の境界などを複数ノードや隔離環境で検証します。
+* **高速な開発ループ（ホスト／Docker コンテナ）：** `kron-core` の純粋な状態遷移・不変条件、`kron-ipc` の NDJSON 契約、`krond` / `kron` の単体・結合テストを `cargo test` / `cargo clippy` で素早く検証します。
+* **ブート・デーモン検証（QEMU/KVM 最小 VM）：** `initramfs` から `rootfs.ext4`（`/dev/vda`）へ `switch_root` し、本丸側で `krond` 常駐デーモンと `kron` クライアントがプロセス跨ぎで状態を維持できるかを確かめます。
+* **分散・障害実験（後続）：** 単一 VM の `krond`＋`kron` 土台が固まったあと、ピア観測・自律評価・ネットワーク遅延や切断を検証します。
 
 ## 2. コンテナ（`Docker`）のベースラインと VM との関係
 
-既存のコンテナ環境（`infra/docker/node` や Dev Container など）は、**標準のビルド・静的解析・テストのベースライン**として位置づけます。
+* 既存のコンテナ環境（`infra/docker/node` や Dev Container 等）は、ビルド・静的解析・テストのベースラインとして維持します。
+* VM 起動やカーネル再ビルドの待ち時間を避けるため、まずはホスト／コンテナ側で `kron`・`krond` のビルドとテストを通し、成果物を `infra/qemu/build-rootfs.sh` へ取り込みます。
 
-* Rust ツールチェーンや `cargo fmt --check`、`cargo clippy --workspace --all-targets`、`cargo test --workspace` の実行条件をセッション間で揃えます。
-* VM 起動やイメージ再作成の待ち時間を挟まず、15〜30分単位の小さなステップをテンポよく回せます。
-* VM に置き換わるものではなく併用する前提とし、コンテナ／ワークスペース側でビルドした Rust バイナリを VM へ渡したりマウントしたりして、起動・コンソール／SSH・マルチノード確認につなげます。
+## 3. `infra/qemu/` スクリプト構成と運用
 
-## 3. 最小 Linux ＋ Rust バイナリの実行モデル
+`setup.sh` は責務ごとに分割し、再生成コストと切り分け単位を揃えています。
 
-最初から ISO イメージの作成に飛びつくのではなく、まずは **「最小構成の Linux VM を立ち上げ、そのゲスト環境の中で Rust 製 `kron` バイナリを動かす」** 形を現実的な出発点とします。
-
-1. **VM で最小 Linux を起動する：** 軽量な Linux カーネルと最小限のユーザー空間を起動し、コンソール／TTY にアクセスでき、ファイル転送やネットワークも使える状態にします。
-2. **ゲスト内に Rust バイナリを配置して動かす：** ビルド済みの Rust バイナリを VM へコピーまたはマウントし、直接実行したり起動スクリプト・サービスから動かしたりして、ログ・FHS パス・`/proc` 参照・サービス状態を確認します。
-3. **試行とスナップショット復元を繰り返す：** 実験や障害注入のあとにすぐきれいなベース状態へ戻せるよう、VM のスナップショットを活用します。
-4. **ISO イメージ化は後回しにする：** ブート手順やサービス構成が落ち着いてきてから、配布・メディア起動などのマイルストーンとして ISO 化を検討します。
-
-## 4. 用途別のツール選定の考え方
-
-検証したい内容によって扱いやすいツールが異なるため、特定の 1 択に最初から縛られず、用途に応じて柔軟に選べるようにします。
-
-| 用途 | 代表的なツール例 | 選定の理由・使うタイミング |
-| :--- | :--- | :--- |
-| **ビルド・Lint・単体／CLI テスト** | Docker / Dev Container, Cargo | 15〜30分単位で高速かつ再現性高く Rust の開発・テストを回すため |
-| **スクリプト化しやすい VM 起動・スナップショット・ネットワーク** | QEMU / KVM, `libvirt` (`virsh`), `qcow2` スナップショット | CLI での自動化、シリアルコンソール操作、スナップショット復元、複数 VM のラボ構成と相性が良いため |
-| **軽量 Linux インスタンス・初期セットアップ** | Alpine / BusyBox / `initramfs`, `cloud-init`, `scp` / `rsync` / 共有フォルダ | ゲストを小さく保ちつつ、初期設定の自動化やバイナリ転送をシンプルに行うため |
-| **デスクトップ／GUI やホスト統合重視の VM** | VirtualBox, VMware, Parallels, Multipass / Lima | 画面表示やホスト OS との連携、手元での手軽なインスタンス確認を優先したい場合 |
-
-## 5. `infra/` ディレクトリの構成イメージ
-
-インフラ周りの設定や補助スクリプトを小さな単位で足していく際は、関心事ごとに整理できるようにします。
-
-```bash
+```text
 infra/
-├── docker/             # 既存のコンテナ／Dev Container 開発・テスト環境
-├── vm/                 # 最小 Linux VM 起動スクリプト・イメージ／スナップショット手順
-└── net/                # 仮想ネットワーク・アドレス設計・マルチノード／障害試験設定
+├── docker/                     # コンテナ／Dev Container 開発・テスト環境
+└── qemu/
+    ├── lib/common.sh           # 共通パス・ディレクトリ初期化
+    ├── prepare-host.sh         # QEMU / KVM / ビルド依存の確認・導入
+    ├── build-kernel.sh         # カーネルビルド（bzImage 生成）
+    ├── build-initramfs.sh      # switch_root 対応 /init と initramfs.cpio.gz 生成
+    ├── build-rootfs.sh         # rootfs.ext4 生成（BusyBox・/etc/os-release・krond/kron）
+    ├── setup.sh                # ホスト準備・カーネル・initramfs を順に呼ぶ入口
+    ├── boot.sh                 # bzImage / initramfs / vda(rootfs.ext4) / virtfs 起動
+    ├── env.local.sh[.example]  # ローカル環境変数オーバーライド
+    ├── share/                  # virtfs (kron_share) 共有ディレクトリ
+    └── artifacts/              # 生成物（bzImage, initramfs.cpio.gz, rootfs.ext4）
 ```
 
-## 6. 段階導入のステップとガードレール
+### よく使う実行手順
 
-* **ステップ 1（いま・クォータ待機中）：** 実装を急いで抱え込まず、`docs/infra.md` をはじめとするドキュメント同士の整合性を整えておきます。
-* **ステップ 2（コア・FHS 優先）：** クォータ回復後は、コンテナ／ワークスペースの高速テストを軸に、コアモジュールの整理、FHS 準拠の仮想 FS、ブート／サービスモデルの土台を進めます。
-* **ステップ 3（単一 VM の立ち上げ）：** 最小 Linux VM を 1 台起動し、Rust バイナリを送り込んで実行・コンソール／SSH 確認・スナップショット復元までをつなぎます。
-* **ステップ 4（マルチノード・拡張領域へ展開）：** VM やインスタンスを 2 台以上に増やし、ピア通信、余剰共有、障害注入、隔離ワーカーや台帳などの拡張境界を検証します。
-* **スコープのガードレール：** VM やネットワークの実験的な試行錯誤は切り分けやすく保ち、コアの不変条件やドキュメントの整合性を損なわないようにします。
+1. **初回／カーネル・`initramfs` 構築**：`./infra/qemu/setup.sh`（所有権・権限が `root` になった場合は `chown` / `chmod +x` で整備）。
+2. **`rootfs.ext4` の再生成（カーネル再ビルド不要）**：`./infra/qemu/build-rootfs.sh` で BusyBox（`sh` 等）と `/usr/local/bin/kron`・`/usr/local/bin/krond` を同梱します。
+3. **VM 起動と切り分け**：
+   * シェル／ブート切り分け：`INIT_BIN=/bin/sh ./infra/qemu/boot.sh`
+   * 本丸常駐起動（`krond` 起動後）：`INIT_BIN=/sbin/init ./infra/qemu/boot.sh`
+
+## 4. `rootfs.ext4` へのバイナリ同梱と注意点
+
+* `rootfs.ext4` には `/bin/sh`（BusyBox）および `/usr/local/bin/kron`・`/usr/local/bin/krond`（権限 `0755`）を配置します。
+* `kron` / `krond` は共有ライブラリ差異を避けるため静的リンク（`musl` 等）を優先します。
+* `boot.sh` は初期検証で `rootfs.ext4` を `ro` 扱いとする前提のため、ソケットは `tmpfs` 上の `/run/kron/krond.sock` に配置します。将来のスナップショット永続化（`/var/lib/kron/state.json`）は `rw` / `overlayfs` / 別ディスク導入時に有効化します。
+
+## 5. 段階導入のガードレール
+
+* **Phase 1（完了）：** `initramfs` → `switch_root` → `rootfs.ext4` で `/etc/os-release` と `/usr/local/bin/kron` の起動を確認済み。
+* **Phase 2（進行中）：** `krond` 常駐化と `kron` の薄いクライアント化、`vfs.rs` / `commands.rs` 撤去、JSON 出力対応。
+* **Phase 3（後続）：** `virtfs`（`kron_share`）やブリッジを介したホスト側 Web UI 接続。
