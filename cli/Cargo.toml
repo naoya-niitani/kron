@@ -4,5 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "krond"
+path = "src/bin/krond.rs"
+
+[[bin]]
+name = "kron"
+path = "src/bin/kron.rs"
+
 [dependencies]
 kron_core = { path = "../core" }
+kron_ipc = { path = "../ipc" }
