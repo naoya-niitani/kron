@@ -7,8 +7,13 @@ name = "cli"
 version = "0.1.0"
 dependencies = [
  "kron_core",
+ "kron_ipc",
 ]
 
 [[package]]
 name = "kron_core"
+version = "0.1.0"
+
+[[package]]
+name = "kron_ipc"
 version = "0.1.0"
