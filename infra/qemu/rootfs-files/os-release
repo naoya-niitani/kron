@@ -1,0 +1,4 @@
+NAME="kron-rootfs"
+ID=kron
+VERSION="0.1-poc"
+PRETTY_NAME="kron rootfs (minimal ext4)"

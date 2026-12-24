@@ -1,0 +1,90 @@
+#!/bin/sh
+set -eu
+
+mount -t proc none /proc
+mount -t sysfs none /sys
+mount -t devtmpfs none /dev
+
+ensure_run_tmpfs() {
+  target="$1"
+  mkdir -p "$target"
+  if ! grep -qs " ${target} " /proc/mounts; then
+    mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs "$target"
+  fi
+}
+
+start_kron_daemon() {
+  root_prefix="$1"
+  startd="${root_prefix}/usr/local/bin/kron-startd"
+  sock="${root_prefix}/run/kron/krond.sock"
+
+  [ -x "$startd" ] || return 0
+  [ -S "$sock" ] && return 0
+
+  if [ -n "$root_prefix" ]; then
+    chroot "$root_prefix" /usr/local/bin/kron-startd &
+  else
+    /usr/local/bin/kron-startd &
+  fi
+
+  i=0
+  while [ "$i" -lt 20 ]; do
+    [ -S "$sock" ] && break
+    i=$((i + 1))
+    sleep 0.1 2>/dev/null || :
+  done
+}
+
+echo "=== kron initramfs booted ==="
+uname -a
+
+ROOT_DEV=""
+INIT_BIN="/bin/sh"
+SKIP_SWITCH=0
+
+for param in $(cat /proc/cmdline); do
+  case "$param" in
+    root=*) ROOT_DEV="${param#root=}" ;;
+    init=*) INIT_BIN="${param#init=}" ;;
+    kron_noswitch) SKIP_SWITCH=1 ;;
+  esac
+done
+
+ensure_run_tmpfs /run
+
+if [ "$SKIP_SWITCH" -eq 0 ] && [ -n "$ROOT_DEV" ]; then
+  i=0
+  while [ ! -b "$ROOT_DEV" ] && [ "$i" -lt 50 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+
+  if [ -b "$ROOT_DEV" ]; then
+    mount -o ro "$ROOT_DEV" /newroot 2>/dev/null || mount "$ROOT_DEV" /newroot
+    if [ -x "/newroot${INIT_BIN}" ] || [ -x "/newroot/sbin/init" ]; then
+      ensure_run_tmpfs /newroot/run
+      mount --move /run /newroot/run 2>/dev/null || true
+      mount --move /proc /newroot/proc 2>/dev/null || true
+      mount --move /sys  /newroot/sys  2>/dev/null || true
+      mount --move /dev  /newroot/dev  2>/dev/null || true
+
+      start_kron_daemon /newroot
+
+      TARGET_INIT="$INIT_BIN"
+      [ -x "/newroot${TARGET_INIT}" ] || TARGET_INIT="/sbin/init"
+
+      export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      exec switch_root /newroot "$TARGET_INIT"
+    else
+      echo "WARN: init not found in rootfs ($INIT_BIN), falling back to initramfs shell" >&2
+    fi
+  else
+    echo "WARN: root device not found ($ROOT_DEV), falling back to initramfs shell" >&2
+  fi
+fi
+
+# switch_root せずにシェルへ落ちる場合（kron_noswitch やフォールバック時）
+start_kron_daemon ""
+
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+exec /bin/sh

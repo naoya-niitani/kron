@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cat /etc/os-release
+ls -la / /usr/local/bin/kron /usr/local/bin/krond /usr/local/bin/kron-startd
+/usr/local/bin/kron-startd &
+sleep 0.2
+/usr/local/bin/kron status
