@@ -1,75 +1,86 @@
 # Environment
 
 ## 環境設計の基本方針
-`kron` の開発環境は、**「どこでも同じ条件で再現できること」**と**「15〜30分のマイクロ反復を止めない軽快さ」**の両立を基準に構成します。
 
-- **軽量で高速なフィードバックループ**：初期段階では重い依存や複雑なビルド手順を避け、保存・テスト・対話 CLI（REPL）実行が数秒〜瞬時に完結する状態を保ちます。
-- **開発環境とノード実行環境の統合**：`kron-node` コンテナ（`infra/docker/node/Dockerfile` と `.devcontainer/devcontainer.json`）上で Rust ワークスペースを直接ビルド・テスト・実行し、キャッシュとボリュームの永続化によって再ビルド待ちを抑えます。
-- **Linux カーネル VM は段階導入**：`kron_core` の状態モデル・世代遷移・3 層データ境界や、`cli` の対話シェルおよび `/proc/loadavg`・`/proc/meminfo` 連携を検証する段階では Linux カーネルの VM は不要とし、実際のカーネル API やカーネル機構を直接叩く段階になった際に検討します。
-- **エディタ・改行・静的解析の統一**：ツール側の設定ファイルで書式や改行コードを固定し、環境差による無意味な差分を防ぎます。
+`kron` の開発環境は、「どこでも同じ条件で再現できること」**と**「短いマイクロ反復を止めない軽快さ」の両立を基準に構成します。
+
+* **軽量で高速なフィードバックループ**：重い依存や複雑な手順を避け、ビルド・テスト・IPC 検証が素早く完結する状態を保ちます
+* **ビルド責務と実行境界の分離**：`kron-node` コンテナ側で Rust ワークスペースのビルドと単体テストを担い、成果物の配置や常駐実行・結合検証は分離された実行側へ委譲します（キャッシュと永続ボリュームで再ビルド待ちを抑えます）
+* **VM を隔離されたノード実行境界として扱う**：常駐デーモン（`krond`）と状態機械の結合検証では、ホスト開発環境から切り離された VM 境界を想定し、外部とは IPC や共有操作口のみで接点を持ちます
+* **コア概念の先行検証**：状態モデル・世代遷移・3 層データ境界・IPC 契約は、外部の OS／カーネル機構に依存しない純粋ロジックとデーモン結合テストを主軸に検証します
+* **書式・静的解析の統一**：ツール側の設定ファイルで書式や改行コードを固定し、環境差による無意味な差分を防ぎます
+
+## VM 実行境界と非共有原則
+
+* **役割**：VM は「ノード単体の自律性・再起動耐性・状態隔離」をホスト側の開発環境から切り離して確かめる実行境界です。
+* **接点の限定**：VM 内部の `krond` へは IPC ソケットや明示的な共有操作口経由でのみアクセスし、外部からコア状態へ直接書き込まないようにします。
+* **非共有の原則**：ビルドキャッシュや一時作業領域を VM 境界をまたいで直結せず、所有権のズレや再起動時の残留状態がホスト側へ波及しないようにします。
 
 ## 環境トポロジー
 
 ```mermaid
 flowchart LR
-    subgraph Dev["DevContainer / Node 環境（kron-node）"]
-        Editor["VS Code / Editor<br/>.vscode & .editorconfig"]
-        Toolchain["Rust Toolchain + rust-src<br/>rust-toolchain.toml (Edition 2024)"]
-        Cache["永続ボリューム<br/>Cargo キャッシュ / ~/.vscode-server"]
+    subgraph Build["ビルド環境（kron-node）"]
+        Editor["エディタ設定<br/>.vscode / .editorconfig"]
+        Toolchain["Rust ツールチェーン<br/>rust-toolchain.toml"]
+        Cache["永続キャッシュ<br/>依存・ビルド成果物"]
 
-        subgraph Repo["ワークスペース（kron）"]
-            Core["kron_core<br/>世代遷移・3層境界・単体テスト"]
-            CLI["cli<br/>対話シェル・基本コマンド・/proc 連携"]
+        subgraph Workspace["ワークスペース"]
+            Core["kron-core<br/>状態機械・3層境界"]
+            IPC["kron-ipc<br/>NDJSON 契約"]
+            Bins["krond / kron<br/>デーモン・薄い CLI"]
         end
-
-        Proc["Linux /proc<br/>/proc/loadavg・/proc/meminfo"]
     end
 
-    NodeImg["infra/docker/node/Dockerfile<br/>+ .dockerignore"] -.->|コンテナ定義| Dev
+    subgraph Runtime["VM 実行・検証境界（隔離）"]
+        Daemon["常駐 krond<br/>状態保持・ソケット待受"]
+        Client["kron CLI<br/>要求送信・表示"]
+    end
+
     Editor --> Toolchain
     Toolchain --> Cache
     Toolchain --> Core
-    Toolchain --> CLI
-    CLI --> Core
-    CLI -.->|観測サンプル取得| Proc
+    Toolchain --> IPC
+    Toolchain --> Bins
+    Bins -.->|成果物受け渡し| Daemon
+    Client -->|IPC| Daemon
+
 ```
 
 ## ツールチェーンと品質基準
 
 | 項目 | 基準・ツール | 目的 |
 | --- | --- | --- |
-| **言語・Edition** | Rust（`rust-toolchain.toml` で固定 / `edition = "2024"`、`rust-src` 導入済み） | 開発者・コンテナ間でコンパイラと標準ライブラリの挙動を一致させる |
-| **ワークスペース** | `kron_core` と `cli` の 2 クレート構成（ルート直下配置） | UI 非依存の核と対話シェル・最小インターフェースを分けつつ、ビルド対象を最小に保つ |
+| **言語・Edition** | Rust（`rust-toolchain.toml` で固定） | 開発者・コンテナ間でコンパイラと標準ライブラリの挙動を一致させる |
+| **ワークスペース** | `core` / `ipc` / `cli` の責務分離 | コア不変条件、ワイヤ契約、バイナリ層を明確に分ける |
 | **整形・文字コード** | `rustfmt` / `.editorconfig` / `.gitattributes` | UTF-8・LF 改行・インデントを自動統一し、環境差による差分を防ぐ |
 | **静的解析** | `cargo clippy` | 冗長な記述や潜在的なバグを早い段階で検出する |
-| **自動テスト** | `cargo test` | 単調増加カウンタ、世代遷移、3 層データ境界のロールバック挙動を 15〜30 分単位で検証する |
+| **自動テスト** | `cargo test` | 単調増加カウンタ、世代遷移、3 層境界、IPC 契約を反復検証する |
 
 ## 設定ファイルと役割一覧
 
 | パス | 役割 | 運用ルール |
 | --- | --- | --- |
-| **`Cargo.toml`** | ワークスペース全体と共通メタデータ（`version` / `edition` / `license`）の定義 | メンバは `kron_core` と `cli` を基本とし、不要なクレート分割を増やさない |
-| **`rust-toolchain.toml`** | 使用する Rust ツールチェーンとコンポーネント（`rust-src` 等）の固定 | バージョン更新時はビルドと全テストの通過を確認してから反映する |
-| **`.devcontainer/devcontainer.json`** | `kron-node` コンテナベースの開発環境と永続ボリューム定義 | `~/.vscode-server` や Cargo キャッシュ等を永続化し、再起動時のセットアップ時間を抑える |
-| **`.vscode/settings.json` / `extensions.json`** | 推奨拡張機能（`rust-analyzer` 等）と保存時フォーマット設定 | エディタ固有の個人設定は持ち込まず、チーム共通の最小設定に留める |
-| **`.editorconfig` / `.gitattributes`** | 改行コード（LF）・末尾改行・インデント幅の統一 | OS（Linux / macOS / Windows）をまたいでも差分が出ない状態を維持する |
-| **`infra/docker/node/Dockerfile`** | `kron-node` 最小ノード検証イメージの定義 | 検証に必要な最小構成を保ち、`.dockerignore` で不要なビルドコンテキストを除外する |
-| **`.dockerignore`** | Docker ビルド時の除外対象定義 | ビルド対象外ファイルやキャッシュの混入を防ぎ、イメージビルドを高速化する |
+| **`Cargo.toml`** | ワークスペース全体と共通メタデータの定義 | 依存の方向（`core` → `ipc` → `cli`）を崩さない |
+| **`rust-toolchain.toml`** | 使用する Rust ツールチェーンとコンポーネントの固定 | バージョン更新時はビルドと全テストの通過を確認してから反映する |
+| **`.devcontainer/devcontainer.json`** | 開発コンテナと永続ボリューム定義 | キャッシュやエディタ状態を永続化し、再起動時のセットアップ時間を抑える |
+| **`.vscode/settings.json` / `extensions.json`** | 推奨拡張機能と保存時フォーマット設定 | 個人設定は持ち込まず、共通の最小設定に留める |
+| **`.editorconfig` / `.gitattributes`** | 改行コード（LF）・末尾改行・インデント幅の統一 | OS をまたいでも差分が出ない状態を維持する |
+| **`infra/docker/node/Dockerfile`** | ビルド用コンテナイメージの定義 | `.dockerignore` で不要なコンテキストを除外し、最小構成を保つ |
+| **`.dockerignore`** | ビルド時の除外対象定義 | キャッシュや対象外ファイルの混入を防ぎ、ビルドを高速化する |
 
-## 15〜30分反復の基本コマンド
-
-日常のマイクロ反復では、主に次の軽量コマンドでサイクルを回します。
+## マイクロ反復の基本コマンド
 
 | 用途 | コマンド | 確認するポイント |
 | --- | --- | --- |
-| **単体テスト実行** | `cargo test --workspace` | `kron_core` の状態遷移・単調増加・3 層境界のロールバック挙動が壊れていないか |
-| **対話シェル・単発実行** | `cargo run -p cli` | `pwd` / `ls` / `cd` / `cat` / `stat` / `tree` / `find` / `trial` / `commit` / `rollback` / `sample-load` / `sample-mem` / `events` / `peers` / `autonomy` が意図通り動くか（詳細は [`command.md`](./command.md)） |
+| **単体テスト実行** | `cargo test --workspace` | 状態遷移・単調増加・3 層境界・IPC パースが壊れていないか |
+| **バイナリ実行（IPC 検証）** | `cargo run -p cli --bin kron -- status` | 起動済み `krond` への要求送信と応答が意図通りか（詳細は [`command.md`](./command.md)） |
 | **静的解析チェック** | `cargo clippy --workspace --all-targets` | 警告や不自然な実装が残っていないか |
 | **フォーマット確認** | `cargo fmt --check` | コード書式が統一されているか |
 
 ## 依存追加・環境変更のガードレール
 
-* **`kron_core` の低依存を最優先する**：`kron_core` に外部クレートを足す際は、「標準ライブラリだけで書けないか」「コンパイル時間やバイナリサイズを不必要に増やさないか」を先に確認します。
-* **UI・描画依存の早期導入を避ける**：重い GUI フレームワークやグラフィックス依存は、必要性が明確になるまで導入せず、まずは軽量なターミナル対話シェル（REPL）で検証します。
-* **コンテナイメージとキャッシュの肥大化を防ぐ**：`infra/docker/node/Dockerfile` と `.dockerignore` で最小構成を保ち、キャッシュやエディタ状態は永続ボリュームへ逃がします。
-* **Linux カーネル VM は目的が生じてから導入する**：現状の `kron-node` コンテナ（および `/proc` 連携）で十分な検証段階では VM を追加せず、カーネル固有の検証フェーズに入ってから導入します。
+* **低依存を最優先する**：外部クレートを足す際は、標準ライブラリで代替できないか、フットプリントを不必要に増やさないかを先に確認します
+* **旧擬似シェル・描画依存を持ち込まない**：状態保持やコマンド解釈をクライアント側へ戻さず、`krond` ＋ `kron` の境界を維持します
+* **ビルド・VM 境界・ランタイムを混ぜない**：コンテナ側のキャッシュ・作業領域、VM の隔離境界、常駐側のランタイム領域は明示的に分離します
+* **カーネル／仮想化実装の詳細は別境界へ逃がす**：具体的なブート手順やデバイス仕様は概念文書へ持ち込まず、必要な検証フェーズでのみ扱います
