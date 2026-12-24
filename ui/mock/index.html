@@ -1,0 +1,1271 @@
+<!doctype html>
+<html lang="ja">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>kron — Spatial Canvas (UX Polish)</title>
+    <style>
+        :root {
+            --bg: #070b0f;
+            --bg-dot: rgba(148, 176, 196, 0.14);
+            --hairline: rgba(154, 186, 208, 0.18);
+            --ink: #e8eef4;
+            --muted: #8fa3b5;
+            --dim: #5d7082;
+            --accent: #4ee2c0;
+            --accent-soft: rgba(78, 226, 192, 0.14);
+            --warn: #f0a84b;
+            --trial: #7cc4fa;
+            --trial-soft: rgba(124, 196, 250, 0.09);
+            --mx: 58%;
+            --my: 46%;
+            --aura-a: rgba(78, 226, 192, 0.18);
+            --aura-b: rgba(56, 132, 186, 0.14);
+            --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Noto Sans Mono", monospace;
+            --sans: ui-sans-serif, system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        html,
+        body {
+            margin: 0;
+            min-height: 100%;
+            background: var(--bg);
+            color: var(--ink);
+            font-family: var(--sans);
+            -webkit-font-smoothing: antialiased;
+            overflow-x: hidden;
+        }
+
+        body[data-phase="Trial"] {
+            --aura-a: rgba(124, 196, 250, 0.22);
+            --aura-b: rgba(110, 108, 232, 0.14);
+        }
+
+        body[data-load="high"] {
+            --aura-a: rgba(240, 168, 75, 0.22);
+            --aura-b: rgba(78, 226, 192, 0.11);
+        }
+
+        /* Pointer-reactive animated gradient field */
+        .ambient-gradient {
+            position: fixed;
+            inset: -12%;
+            pointer-events: none;
+            z-index: 0;
+            background:
+                radial-gradient(520px circle at var(--mx) var(--my), var(--aura-a), transparent 62%),
+                radial-gradient(760px circle at calc(100% - var(--mx) * 0.45) calc(100% - var(--my) * 0.4), var(--aura-b), transparent 68%),
+                radial-gradient(circle at 50% 50%, rgba(16, 36, 52, 0.45), transparent 75%);
+            filter: blur(18px);
+            animation: auraDrift 14s ease-in-out infinite alternate;
+            transition: --aura-a 500ms ease, --aura-b 500ms ease;
+        }
+
+        @keyframes auraDrift {
+            0% {
+                transform: translate3d(-1.5%, -1%, 0) scale(1);
+            }
+
+            50% {
+                transform: translate3d(1.2%, 1.4%, 0) scale(1.03);
+            }
+
+            100% {
+                transform: translate3d(-0.6%, 1.8%, 0) scale(0.99);
+            }
+        }
+
+        body::before {
+            content: "";
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 1;
+            background-image: radial-gradient(var(--bg-dot) 1px, transparent 1px);
+            background-size: 24px 24px;
+            mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.24) 85%, transparent);
+        }
+
+        /* Subtle Trial overlay frame */
+        .trial-veil {
+            position: fixed;
+            inset: 44px 0 42px;
+            pointer-events: none;
+            opacity: 0;
+            border: 1px solid rgba(124, 196, 250, 0.35);
+            background: radial-gradient(circle at var(--mx) var(--my), var(--trial-soft), transparent 60%);
+            transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+            z-index: 4;
+        }
+
+        body[data-phase="Trial"] .trial-veil {
+            opacity: 1;
+        }
+
+        .canvas-shell {
+            position: relative;
+            z-index: 2;
+            min-height: 100vh;
+            display: grid;
+            grid-template-rows: 44px 1fr 42px;
+        }
+
+        :focus-visible {
+            outline: 1.5px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        /* Top hairline bar */
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 0 20px;
+            border-bottom: 1px solid var(--hairline);
+            background: rgba(7, 11, 15, 0.74);
+            backdrop-filter: blur(10px);
+            font-family: var(--mono);
+            font-size: 12px;
+            color: var(--muted);
+            position: sticky;
+            top: 0;
+            z-index: 10;
+        }
+
+        .top-group {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+            flex-shrink: 0;
+        }
+
+        .phase-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 9px;
+            border-radius: 999px;
+            border: 1px solid rgba(78, 226, 192, 0.35);
+            color: var(--accent);
+            background: var(--accent-soft);
+            white-space: nowrap;
+            transition: all 280ms ease;
+        }
+
+        body[data-phase="Trial"] .phase-pill {
+            border-color: rgba(124, 196, 250, 0.5);
+            color: var(--trial);
+            background: rgba(124, 196, 250, 0.14);
+        }
+
+        .dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: currentColor;
+            animation: pulse 2.4s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                transform: scale(1);
+                opacity: 0.9;
+            }
+
+            50% {
+                transform: scale(1.35);
+                opacity: 0.45;
+            }
+        }
+
+        .runcat-wrap {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            white-space: nowrap;
+        }
+
+        .runcat-canvas {
+            display: block;
+            width: 48px;
+            height: 20px;
+            image-rendering: pixelated;
+        }
+
+        .scope-canvas {
+            display: block;
+            width: 64px;
+            height: 18px;
+            opacity: 0.85;
+        }
+
+        .peer-dots {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .peer-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--accent);
+            transition: transform 240ms ease, background 240ms ease;
+        }
+
+        .peer-dot.busy {
+            background: var(--warn);
+        }
+
+        .peer-dot.stale {
+            background: var(--dim);
+        }
+
+        .counter-stamp {
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            padding: 2px 7px;
+            border-radius: 4px;
+            transition: background 450ms ease, color 450ms ease;
+        }
+
+        .counter-stamp.ticked {
+            background: rgba(78, 226, 192, 0.2);
+            color: var(--accent);
+        }
+
+        .cmd-trigger {
+            appearance: none;
+            border: 1px solid var(--hairline);
+            background: rgba(255, 255, 255, 0.03);
+            color: var(--muted);
+            font-family: var(--mono);
+            font-size: 11px;
+            padding: 4px 10px;
+            border-radius: 6px;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .cmd-trigger:hover {
+            color: var(--ink);
+            border-color: rgba(154, 186, 208, 0.45);
+        }
+
+        /* Main 3-column frameless space with hover gradient sheen */
+        .stage {
+            display: grid;
+            grid-template-columns: minmax(300px, 1.12fr) minmax(320px, 1.24fr) 225px;
+            align-items: center;
+            gap: 36px;
+            padding: 36px 44px;
+        }
+
+        .zone {
+            position: relative;
+            border-radius: 16px;
+            padding: 16px 18px;
+            background: radial-gradient(280px circle at var(--lx, 50%) var(--ly, 50%), rgba(232, 238, 244, 0.06), transparent 72%);
+            transition: background 180ms ease;
+        }
+
+        .eyebrow {
+            font-family: var(--mono);
+            font-size: 11px;
+            letter-spacing: 0.14em;
+            color: var(--dim);
+            text-transform: uppercase;
+            margin-bottom: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+
+        .kbd-hint {
+            font-size: 10px;
+            letter-spacing: 0.04em;
+            color: var(--dim);
+            opacity: 0.8;
+        }
+
+        /* Left: Thought & draft stream */
+        .draft-stream h1 {
+            margin: 0 0 16px;
+            font-size: clamp(22px, 2.3vw, 30px);
+            font-weight: 600;
+            letter-spacing: -0.01em;
+        }
+
+        .draft-lines {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            display: grid;
+            gap: 11px;
+            font-size: 14px;
+            line-height: 1.72;
+            color: var(--muted);
+        }
+
+        .draft-lines li {
+            position: relative;
+            padding-left: 18px;
+            border-left: 1px solid rgba(154, 186, 208, 0.22);
+            transition: all 280ms ease;
+        }
+
+        .draft-lines li.trial-diff {
+            border-left-color: var(--trial);
+            color: var(--ink);
+        }
+
+        body[data-phase="Trial"] .draft-lines li.trial-diff {
+            padding-left: 24px;
+            border-left-width: 2px;
+            background: linear-gradient(90deg, rgba(124, 196, 250, 0.12), transparent 78%);
+        }
+
+        .draft-lines li.trial-diff::after {
+            content: "trial";
+            margin-left: 8px;
+            font-family: var(--mono);
+            font-size: 10px;
+            color: var(--trial);
+            text-transform: uppercase;
+        }
+
+        .draft-lines li.history-ghost {
+            opacity: 0.45;
+            border-left-style: dashed;
+        }
+
+        .inline-note-form {
+            margin-top: 16px;
+            display: flex;
+            gap: 8px;
+        }
+
+        .inline-note-input {
+            flex: 1;
+            min-width: 0;
+            border: 0;
+            border-bottom: 1px solid var(--hairline);
+            background: transparent;
+            color: var(--ink);
+            font-family: var(--sans);
+            font-size: 13px;
+            padding: 6px 4px;
+            outline: none;
+        }
+
+        .inline-note-input:focus {
+            border-bottom-color: var(--accent);
+        }
+
+        .inline-actions {
+            margin-top: 18px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            font-family: var(--mono);
+            font-size: 12px;
+        }
+
+        .ghost-link {
+            appearance: none;
+            border: 1px dashed rgba(154, 186, 208, 0.35);
+            background: transparent;
+            color: var(--ink);
+            padding: 6px 13px;
+            border-radius: 999px;
+            cursor: pointer;
+            transition: all 180ms ease;
+        }
+
+        .ghost-link:hover {
+            border-style: solid;
+            border-color: var(--accent);
+            transform: translateY(-1px);
+        }
+
+        .ghost-link.primary {
+            border-style: solid;
+            border-color: rgba(124, 196, 250, 0.45);
+            color: var(--trial);
+        }
+
+        /* Center: Peer constellation */
+        .constellation {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+        }
+
+        .constellation-canvas {
+            width: 100%;
+            max-width: 480px;
+            height: 310px;
+            cursor: grab;
+            touch-action: none;
+        }
+
+        .constellation-canvas.dragging {
+            cursor: grabbing;
+        }
+
+        .peer-inspector {
+            margin-top: 6px;
+            min-height: 20px;
+            font-family: var(--mono);
+            font-size: 11px;
+            color: var(--muted);
+            text-align: center;
+        }
+
+        /* Right: Temporal timeline */
+        .timeline {
+            justify-self: end;
+            width: 100%;
+            max-width: 225px;
+            font-family: var(--mono);
+            font-size: 12px;
+        }
+
+        .rail {
+            position: relative;
+            padding-left: 24px;
+            display: grid;
+            gap: 16px;
+        }
+
+        .rail::before {
+            content: "";
+            position: absolute;
+            left: 5px;
+            top: 6px;
+            bottom: 6px;
+            width: 1px;
+            background: var(--hairline);
+        }
+
+        .gen-item {
+            position: relative;
+            color: var(--muted);
+            cursor: pointer;
+            padding: 5px 8px;
+            border-radius: 8px;
+            background: radial-gradient(120px circle at var(--lx, 50%) var(--ly, 50%), rgba(78, 226, 192, 0.12), transparent 75%);
+            transition: background 200ms ease, color 200ms ease, transform 240ms ease;
+        }
+
+        .gen-item:hover {
+            color: var(--ink);
+        }
+
+        .gen-item::before {
+            content: "";
+            position: absolute;
+            left: -23px;
+            top: 11px;
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            border: 1px solid var(--muted);
+            background: var(--bg);
+            transition: all 260ms ease;
+        }
+
+        .gen-item.active {
+            color: var(--ink);
+            transform: translateX(-3px);
+        }
+
+        .gen-item.active::before {
+            border-color: var(--accent);
+            background: var(--accent);
+            box-shadow: 0 0 14px rgba(78, 226, 192, 0.65);
+        }
+
+        .gen-item.trial-node::before {
+            border-color: var(--trial);
+            background: var(--trial);
+            box-shadow: 0 0 12px rgba(124, 196, 250, 0.55);
+        }
+
+        .gen-meta {
+            display: block;
+            font-size: 10px;
+            color: var(--dim);
+            margin-top: 2px;
+        }
+
+        /* Bottom dock */
+        .dock {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 0 20px;
+            border-top: 1px solid var(--hairline);
+            background: rgba(7, 11, 15, 0.74);
+            backdrop-filter: blur(10px);
+            font-family: var(--mono);
+            font-size: 11px;
+            color: var(--muted);
+            position: relative;
+            z-index: 10;
+        }
+
+        .dock-nav {
+            display: flex;
+            gap: 14px;
+        }
+
+        .dock-btn {
+            appearance: none;
+            border: 0;
+            background: transparent;
+            color: var(--muted);
+            font-family: inherit;
+            font-size: inherit;
+            cursor: pointer;
+            padding: 3px 6px;
+            border-radius: 5px;
+        }
+
+        .dock-btn.is-active,
+        .dock-btn:hover {
+            color: var(--accent);
+            background: rgba(78, 226, 192, 0.08);
+        }
+
+        /* Toast feedback */
+        .toast {
+            position: fixed;
+            right: 20px;
+            bottom: 54px;
+            z-index: 20;
+            font-family: var(--mono);
+            font-size: 11px;
+            color: var(--ink);
+            background: rgba(12, 18, 24, 0.92);
+            border: 1px solid var(--hairline);
+            border-radius: 8px;
+            padding: 8px 12px;
+            opacity: 0;
+            transform: translateY(8px);
+            pointer-events: none;
+            transition: opacity 200ms ease, transform 220ms ease;
+        }
+
+        .toast.show {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        /* Command palette */
+        dialog {
+            border: 1px solid var(--hairline);
+            border-radius: 12px;
+            background: #0c1218;
+            color: var(--ink);
+            padding: 16px;
+            width: min(460px, calc(100vw - 32px));
+            font-family: var(--mono);
+        }
+
+        dialog::backdrop {
+            background: rgba(0, 0, 0, 0.62);
+            backdrop-filter: blur(3px);
+        }
+
+        .palette-search {
+            width: 100%;
+            border: 1px solid var(--hairline);
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.03);
+            color: var(--ink);
+            padding: 9px 11px;
+            font-family: inherit;
+            font-size: 12px;
+            outline: none;
+        }
+
+        .palette-search:focus {
+            border-color: var(--accent);
+        }
+
+        .palette-list {
+            display: grid;
+            gap: 6px;
+            margin-top: 10px;
+        }
+
+        .palette-btn {
+            width: 100%;
+            text-align: left;
+            border: 1px solid var(--hairline);
+            background: transparent;
+            color: var(--ink);
+            padding: 8px 10px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 12px;
+        }
+
+        .palette-btn:hover,
+        .palette-btn[aria-selected="true"] {
+            border-color: var(--accent);
+            background: rgba(78, 226, 192, 0.08);
+        }
+
+        .snapshot-pre {
+            margin: 10px 0 0;
+            padding: 10px;
+            border-radius: 8px;
+            background: rgba(0, 0, 0, 0.45);
+            border: 1px solid var(--hairline);
+            font-size: 11px;
+            color: var(--muted);
+            max-height: 200px;
+            overflow: auto;
+            white-space: pre-wrap;
+        }
+
+        @media (max-width: 1020px) {
+            .stage {
+                grid-template-columns: 1fr;
+                padding: 24px 20px;
+                gap: 28px;
+            }
+
+            .timeline {
+                justify-self: start;
+                max-width: none;
+            }
+
+            .top-hide-sm,
+            .scope-canvas {
+                display: none;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+
+            .ambient-gradient,
+            .dot,
+            .trial-veil,
+            .gen-item,
+            .draft-lines li,
+            .toast {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
+    </style>
+</head>
+
+<body data-phase="Stable" data-load="normal">
+    <div class="ambient-gradient" aria-hidden="true"></div>
+    <div class="trial-veil" aria-hidden="true"></div>
+
+    <div class="canvas-shell">
+        <header class="topbar">
+            <div class="top-group">
+                <strong>kron</strong>
+                <span class="phase-pill" id="phasePill">
+                    <span class="dot"></span>
+                    <span id="phaseLabel">Stable // #0042</span>
+                </span>
+                <span class="runcat-wrap">
+                    <canvas class="runcat-canvas" id="runcatCanvas" width="48" height="20" aria-hidden="true"></canvas>
+                    <span id="loadLabel">load 22%</span>
+                    <canvas class="scope-canvas" id="scopeCanvas" width="64" height="18" aria-hidden="true"></canvas>
+                </span>
+            </div>
+
+            <div class="top-group top-hide-sm">
+                <span class="peer-dots" id="peerDots" aria-label="connected peers"></span>
+                <span id="sockLabel">3 peers · /run/kron/krond.sock</span>
+            </div>
+
+            <div class="top-group">
+                <span class="counter-stamp" id="counterLabel" title="monotonic counter (never rewinds)">cnt
+                    1,048,576</span>
+                <button class="cmd-trigger" id="openPalette" type="button">⌘K</button>
+            </div>
+        </header>
+
+        <main class="stage">
+            <section class="zone draft-stream" aria-label="思考とドラフト">
+                <div class="eyebrow">
+                    <span>Thought &amp; Draft Stream</span>
+                    <span class="kbd-hint">t: trial · j/k: strata</span>
+                </div>
+                <h1 id="draftTitle">余剰と世代の静かな配置</h1>
+                <ul class="draft-lines" id="draftList"></ul>
+                <form class="inline-note-form" id="noteForm">
+                    <input class="inline-note-input" id="noteInput" type="text"
+                        placeholder="キャンバスへメモを追記（Trial 中は差分扱い）..." />
+                    <button class="ghost-link" type="submit">追記</button>
+                </form>
+                <div class="inline-actions">
+                    <button class="ghost-link primary" id="toggleTrial" type="button">Trial 開始</button>
+                    <button class="ghost-link" id="commitBtn" type="button" hidden>Commit</button>
+                    <button class="ghost-link" id="rollbackBtn" type="button" hidden>Rollback</button>
+                    <button class="ghost-link" id="tickBtn" type="button">tick +1</button>
+                </div>
+            </section>
+
+            <section class="zone constellation" aria-label="ピア星座">
+                <div class="eyebrow">
+                    <span>Peer Constellation</span>
+                    <span class="kbd-hint">drag: 配置 · dblclick: 確定</span>
+                </div>
+                <canvas class="constellation-canvas" id="constellationCanvas" width="480" height="310"></canvas>
+                <div class="peer-inspector" id="peerInspector">peer をクリックしてオフロード対象を切替・ドラッグで微調整</div>
+            </section>
+
+            <aside class="zone timeline" aria-label="世代タイムライン">
+                <div class="eyebrow">
+                    <span>Temporal Timeline</span>
+                    <span class="kbd-hint">preview</span>
+                </div>
+                <div class="rail" id="genRail"></div>
+            </aside>
+        </main>
+
+        <footer class="dock">
+            <div class="dock-nav" role="tablist" aria-label="キャンバス視点">
+                <button class="dock-btn is-active" data-view="flow" type="button">思考</button>
+                <button class="dock-btn" data-view="memory" type="button">記憶</button>
+                <button class="dock-btn" data-view="mesh" type="button">連鎖</button>
+                <button class="dock-btn" data-view="strata" type="button">世代</button>
+                <button class="dock-btn" id="inspectSnapshotBtn" type="button">JSON</button>
+            </div>
+            <div id="dockSummary" aria-live="polite">phase=Stable · gen=42 · counter=1048576</div>
+        </footer>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <dialog id="palette">
+        <input class="palette-search" id="paletteSearch" type="search" placeholder="コマンドを検索 (↑↓で選択, Enterで実行)..." />
+        <div class="palette-list" id="paletteList"></div>
+        <pre class="snapshot-pre" id="snapshotPreview" hidden></pre>
+    </dialog>
+
+    <script>
+        const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+        const state = {
+            phase: "Stable",
+            gen: 42,
+            viewingGen: 42,
+            counter: 1048576,
+            load: 22,
+            loadHistory: Array.from({ length: 28 }, (_, i) => 20 + Math.sin(i * 0.45) * 4),
+            selectedOffload: "peer-05",
+            hoveredPeer: null,
+            draggingPeer: null,
+            view: "flow",
+            notes: [
+                { text: "負荷 70% 超で余剰ピアへオフロードする自律条件を整理", kind: "" },
+                { text: "peer-02 / peer-05 の鮮度同期を確認（4.2 GFLOPS spare）", kind: "" },
+                { text: "Trial レイヤー：オフロード閾値を 0.70 → 0.65 へ仮適用", kind: "trial-diff" }
+            ],
+            history: [
+                { gen: 42, phase: "Stable", note: "閾値 0.70 安定稼働" },
+                { gen: 41, phase: "Stable", note: "peer-05 鮮度同期" },
+                { gen: 40, phase: "Stable", note: "初期クラスタ確立" }
+            ],
+            peers: [
+                { id: "krond-01", role: "local", status: "healthy", load: 22, spare: "1.8 GFLOPS", rtt: "0.2ms", x: 215, y: 155, phase: 0 },
+                { id: "peer-02", role: "peer", status: "healthy", load: 34, spare: "2.1 GFLOPS", rtt: "1.4ms", x: 112, y: 244, phase: 1.7 },
+                { id: "peer-03", role: "peer", status: "busy", load: 88, spare: "0.1 GFLOPS", rtt: "16.2ms", x: 368, y: 78, phase: 3.1 },
+                { id: "peer-05", role: "peer", status: "healthy", load: 19, spare: "4.2 GFLOPS", rtt: "2.0ms", x: 376, y: 238, phase: 4.6 }
+            ],
+            particles: Array.from({ length: 12 }, (_, i) => ({ t: i / 12, speed: 0.004 + (i % 3) * 0.0012 }))
+        };
+
+        const commands = [
+            { id: "tick", label: "tick — カウンタ +1 ＆負荷サンプル更新" },
+            { id: "trial", label: "trial — 試作レイヤーを開始/終了" },
+            { id: "commit", label: "commit — Trial を確定し世代を +1" },
+            { id: "rollback", label: "rollback — 直前世代へ戻す（カウンタ不変）" },
+            { id: "spike", label: "spike — 負荷上昇＆一部ピアを stale 化" },
+            { id: "heal", label: "heal — ピア状態を正常へ復帰" },
+            { id: "snapshot", label: "snapshot — 現行モック JSON を表示/コピー" }
+        ];
+
+        const toastEl = document.getElementById("toast");
+        let toastTimer = null;
+        function showToast(msg) {
+            toastEl.textContent = msg;
+            toastEl.classList.add("show");
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1900);
+        }
+
+        // Pointer-reactive aura & per-zone sheen
+        let targetMx = 58, targetMy = 46, curMx = 58, curMy = 46;
+        window.addEventListener("pointermove", (e) => {
+            targetMx = (e.clientX / Math.max(1, window.innerWidth)) * 100;
+            targetMy = (e.clientY / Math.max(1, window.innerHeight)) * 100;
+        }, { passive: true });
+
+        document.querySelectorAll(".zone, .gen-item").forEach((el) => {
+            el.addEventListener("pointermove", (e) => {
+                const r = el.getBoundingClientRect();
+                el.style.setProperty("--lx", `${e.clientX - r.left}px`);
+                el.style.setProperty("--ly", `${e.clientY - r.top}px`);
+            }, { passive: true });
+        });
+
+        const phaseLabel = document.getElementById("phaseLabel");
+        const loadLabel = document.getElementById("loadLabel");
+        const counterLabel = document.getElementById("counterLabel");
+        const peerDots = document.getElementById("peerDots");
+        const draftTitle = document.getElementById("draftTitle");
+        const draftList = document.getElementById("draftList");
+        const toggleTrialBtn = document.getElementById("toggleTrial");
+        const commitBtn = document.getElementById("commitBtn");
+        const rollbackBtn = document.getElementById("rollbackBtn");
+        const genRail = document.getElementById("genRail");
+        const dockSummary = document.getElementById("dockSummary");
+        const peerInspector = document.getElementById("peerInspector");
+
+        const viewTitles = {
+            flow: "余剰と世代の静かな配置",
+            memory: "世代と境界の静物",
+            mesh: "余剰の気配と経路",
+            strata: "過去世代のプレビュー"
+        };
+
+        function buildSnapshotMock() {
+            return {
+                phase: state.phase,
+                gen: state.gen,
+                counter: state.counter,
+                load_sample: Math.round(state.load),
+                selected_offload: state.selectedOffload,
+                peers: state.peers.filter((p) => p.role === "peer").map(({ id, status, load, rtt }) => ({ id, status, load, rtt }))
+            };
+        }
+
+        function renderDOM() {
+            document.body.dataset.phase = state.phase;
+            document.body.dataset.load = state.load > 75 ? "high" : "normal";
+            phaseLabel.textContent = `${state.phase} // #${String(state.gen).padStart(4, "0")}`;
+            loadLabel.textContent = `load ${Math.round(state.load)}%`;
+            counterLabel.textContent = `cnt ${state.counter.toLocaleString("en-US")}`;
+
+            const remotePeers = state.peers.filter((p) => p.role === "peer");
+            peerDots.innerHTML = remotePeers
+                .map((p) => `<span class="peer-dot ${p.status}" title="${p.id}: ${p.status}"></span>`)
+                .join("");
+
+            const isTrial = state.phase === "Trial";
+            toggleTrialBtn.textContent = isTrial ? "Trial 中止" : "Trial 開始";
+            commitBtn.hidden = !isTrial;
+            rollbackBtn.hidden = !isTrial && state.history.length <= 1;
+
+            draftTitle.textContent = viewTitles[state.view] || viewTitles.flow;
+            const isInspectingPast = state.viewingGen !== state.gen;
+            const extraLines = state.view === "memory"
+                ? [
+                    { text: "Layer 1（世代連動）：ドラフトと自律閾値", kind: "" },
+                    { text: "Layer 3（不可逆）：カウンタは rollback でも巻き戻らない", kind: "trial-diff" }
+                ]
+                : state.notes;
+
+            draftList.innerHTML = extraLines
+                .map((line) => {
+                    const cls = [line.kind, isInspectingPast ? "history-ghost" : ""].filter(Boolean).join(" ");
+                    return `<li class="${cls}">${line.text}</li>`;
+                })
+                .join("");
+
+            genRail.innerHTML = state.history
+                .map((h) => {
+                    const isCurrent = h.gen === state.gen && !isTrial;
+                    const isViewed = h.gen === state.viewingGen;
+                    const cls = ["gen-item", isCurrent ? "active" : "", isTrial && h.gen === state.gen ? "trial-node" : ""]
+                        .filter(Boolean)
+                        .join(" ");
+                    return `<div class="gen-item ${cls}" data-gen="${h.gen}" tabindex="0">
+            #${String(h.gen).padStart(4, "0")} · ${h.phase}${isViewed && h.gen !== state.gen ? " (preview)" : ""}
+            <span class="gen-meta">${h.note}</span>
+          </div>`;
+                })
+                .join("");
+
+            const target = state.peers.find((p) => p.id === state.selectedOffload);
+            if (!state.hoveredPeer && target) {
+                peerInspector.textContent = `offload target: ${target.id} (${target.spare}, ${target.rtt})`;
+            }
+            dockSummary.textContent = `phase=${state.phase} · gen=${state.gen} · counter=${state.counter}`;
+        }
+
+        function bumpCounterFlash() {
+            counterLabel.classList.remove("ticked");
+            void counterLabel.offsetWidth;
+            counterLabel.classList.add("ticked");
+            setTimeout(() => counterLabel.classList.remove("ticked"), 480);
+        }
+
+        function runCmd(cmd) {
+            if (cmd === "tick") {
+                state.counter += 1;
+                state.load = Math.max(12, Math.min(92, state.load + (Math.random() > 0.45 ? 6 : -5)));
+                bumpCounterFlash();
+                showToast(`tick -> counter=${state.counter}`);
+            } else if (cmd === "trial") {
+                state.phase = state.phase === "Trial" ? "Stable" : "Trial";
+                state.viewingGen = state.gen;
+                showToast(state.phase === "Trial" ? "Trial レイヤーを展開" : "Trial を終了");
+            } else if (cmd === "commit") {
+                state.gen += 1;
+                state.phase = "Stable";
+                state.viewingGen = state.gen;
+                state.counter += 1;
+                state.history.unshift({ gen: state.gen, phase: "Stable", note: `Trial 確定 (${state.selectedOffload})` });
+                bumpCounterFlash();
+                showToast(`committed #${String(state.gen).padStart(4, "0")}`);
+            } else if (cmd === "rollback") {
+                if (state.phase === "Trial") {
+                    state.phase = "Stable";
+                    state.history.unshift({ gen: state.gen, phase: "Stable", note: "Trial ロールバック" });
+                    showToast("Trial を破棄（カウンタ不変）");
+                } else if (state.history.length > 1) {
+                    const prev = state.history[1];
+                    state.gen = prev.gen;
+                    state.viewingGen = prev.gen;
+                    state.history.unshift({ gen: state.gen, phase: "Stable", note: "巻き戻し (cnt 不変)" });
+                    showToast(`rollback -> #${String(state.gen).padStart(4, "0")}`);
+                }
+            } else if (cmd === "spike") {
+                state.load = 84;
+                state.peers[0].load = 84;
+                state.peers[2].status = "stale";
+                showToast("load spike / peer-03 stale");
+            } else if (cmd === "heal") {
+                state.load = 24;
+                state.peers[0].load = 24;
+                state.peers[2].status = "busy";
+                state.peers[1].status = "healthy";
+                state.peers[3].status = "healthy";
+                showToast("peers restored");
+            } else if (cmd === "snapshot") {
+                openPalette(true);
+                return;
+            }
+            state.loadHistory.push(state.load);
+            state.loadHistory.shift();
+            renderDOM();
+        }
+
+        // Notes & actions
+        document.getElementById("noteForm").addEventListener("submit", (e) => {
+            e.preventDefault();
+            const input = document.getElementById("noteInput");
+            const text = input.value.trim();
+            if (!text) return;
+            state.notes.push({ text, kind: state.phase === "Trial" ? "trial-diff" : "" });
+            input.value = "";
+            renderDOM();
+            showToast("メモをキャンバスへ追記");
+        });
+
+        toggleTrialBtn.addEventListener("click", () => runCmd("trial"));
+        commitBtn.addEventListener("click", () => runCmd("commit"));
+        rollbackBtn.addEventListener("click", () => runCmd("rollback"));
+        document.getElementById("tickBtn").addEventListener("click", () => runCmd("tick"));
+
+        genRail.addEventListener("click", (e) => {
+            const item = e.target.closest("[data-gen]");
+            if (!item) return;
+            state.viewingGen = Number(item.dataset.gen);
+            renderDOM();
+        });
+
+        document.querySelectorAll(".dock-btn[data-view]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                document.querySelectorAll(".dock-btn[data-view]").forEach((b) => b.classList.remove("is-active"));
+                btn.classList.add("is-active");
+                state.view = btn.dataset.view;
+                renderDOM();
+            });
+        });
+
+        // Command palette + keyboard nav
+        const palette = document.getElementById("palette");
+        const paletteSearch = document.getElementById("paletteSearch");
+        const paletteList = document.getElementById("paletteList");
+        const snapshotPreview = document.getElementById("snapshotPreview");
+        let paletteIndex = 0;
+
+        function filteredCommands() {
+            const q = paletteSearch.value.trim().toLowerCase();
+            return commands.filter((c) => c.label.toLowerCase().includes(q));
+        }
+
+        function renderPalette() {
+            const list = filteredCommands();
+            if (paletteIndex >= list.length) paletteIndex = 0;
+            paletteList.innerHTML = list
+                .map((c, i) => `<button class="palette-btn" data-cmd="${c.id}" aria-selected="${i === paletteIndex}">${c.label}</button>`)
+                .join("");
+        }
+
+        function openPalette(showJson = false) {
+            paletteSearch.value = "";
+            paletteIndex = 0;
+            snapshotPreview.hidden = !showJson;
+            if (showJson) {
+                snapshotPreview.textContent = JSON.stringify(buildSnapshotMock(), null, 2);
+                navigator.clipboard?.writeText(snapshotPreview.textContent).then(() => showToast("snapshot JSON をコピー")).catch(() => { });
+            }
+            renderPalette();
+            palette.showModal();
+            paletteSearch.focus();
+        }
+
+        document.getElementById("openPalette").addEventListener("click", () => openPalette(false));
+        document.getElementById("inspectSnapshotBtn").addEventListener("click", () => openPalette(true));
+
+        paletteSearch.addEventListener("input", () => { paletteIndex = 0; renderPalette(); });
+        paletteSearch.addEventListener("keydown", (e) => {
+            const list = filteredCommands();
+            if (!list.length) return;
+            if (e.key === "ArrowDown") { e.preventDefault(); paletteIndex = (paletteIndex + 1) % list.length; renderPalette(); }
+            else if (e.key === "ArrowUp") { e.preventDefault(); paletteIndex = (paletteIndex - 1 + list.length) % list.length; renderPalette(); }
+            else if (e.key === "Enter") { e.preventDefault(); const cmd = list[paletteIndex].id; palette.close(); runCmd(cmd); }
+        });
+
+        paletteList.addEventListener("click", (e) => {
+            const btn = e.target.closest("[data-cmd]");
+            if (!btn) return;
+            const cmd = btn.dataset.cmd;
+            palette.close();
+            runCmd(cmd);
+        });
+        palette.addEventListener("click", (e) => { if (e.target === palette) palette.close(); });
+
+        window.addEventListener("keydown", (e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+                e.preventDefault();
+                if (palette.open) palette.close();
+                else openPalette(false);
+                return;
+            }
+            const tag = document.activeElement?.tagName;
+            if (palette.open || tag === "INPUT" || tag === "TEXTAREA") return;
+            if (e.key.toLowerCase() === "t") runCmd("trial");
+            else if (e.key.toLowerCase() === "j") {
+                const idx = state.history.findIndex((h) => h.gen === state.viewingGen);
+                const next = state.history[Math.min(state.history.length - 1, idx + 1)];
+                if (next) { state.viewingGen = next.gen; renderDOM(); }
+            } else if (e.key.toLowerCase() === "k") {
+                const idx = state.history.findIndex((h) => h.gen === state.viewingGen);
+                const prev = state.history[Math.max(0, idx - 1)];
+                if (prev) { state.viewingGen = prev.gen; renderDOM(); }
+            }
+        });
+
+        // Runcat & oscilloscope
+        const runcatCtx = document.getElementById("runcatCanvas").getContext("2d");
+        const scopeCtx = document.getElementById("scopeCanvas").getContext("2d");
+        const catFrames = [
+            ["....#...#.......", "....##.##.......", "....#######.....", "..###.o.o.###...", ".############..#", "##.##########.##", "...##########...", "....#.#..#.#....", "...#........#..."],
+            ["................", "....#...#.......", "....##.##.......", "....#######.....", "..###.o.o.###...", ".############...", "..##########..##", "....##....##....", ".....#....#....."]
+        ];
+
+        function drawRuncat(frameIdx) {
+            const ctx = runcatCtx;
+            ctx.clearRect(0, 0, 48, 20);
+            ctx.fillStyle = "#e8eef4";
+            const grid = catFrames[frameIdx % catFrames.length];
+            for (let y = 0; y < grid.length; y++) {
+                for (let x = 0; x < grid[y].length; x++) {
+                    if (grid[y][x] === "#") ctx.fillRect(x * 2.5 + 4, y * 2, 2.5, 2);
+                    if (grid[y][x] === "o") {
+                        ctx.fillStyle = state.load > 75 ? "#f0a84b" : "#070b0f";
+                        ctx.fillRect(x * 2.5 + 4, y * 2, 2.5, 2);
+                        ctx.fillStyle = "#e8eef4";
+                    }
+                }
+            }
+        }
+
+        function drawScope() {
+            const ctx = scopeCtx;
+            ctx.clearRect(0, 0, 64, 18);
+            ctx.strokeStyle = state.load > 75 ? "#f0a84b" : "#4ee2c0";
+            ctx.lineWidth = 1.25;
+            ctx.beginPath();
+            state.loadHistory.forEach((val, idx) => {
+                const x = (idx / (state.loadHistory.length - 1)) * 62 + 1;
+                const y = 16 - (Math.min(100, Math.max(0, val)) / 100) * 14;
+                if (idx === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+        }
+
+        // Constellation drag, select, double-click
+        const cCanvas = document.getElementById("constellationCanvas");
+        const cCtx = cCanvas.getContext("2d");
+
+        function canvasCoords(e) {
+            const rect = cCanvas.getBoundingClientRect();
+            return {
+                x: (e.clientX - rect.left) * (cCanvas.width / rect.width),
+                y: (e.clientY - rect.top) * (cCanvas.height / rect.height)
+            };
+        }
+
+        cCanvas.addEventListener("pointerdown", (e) => {
+            const pt = canvasCoords(e);
+            const hit = state.peers.find((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < 22);
+            if (!hit) return;
+            state.draggingPeer = hit.id;
+            cCanvas.classList.add("dragging");
+            cCanvas.setPointerCapture(e.pointerId);
+            if (hit.role === "peer" && hit.status !== "stale") {
+                state.selectedOffload = hit.id;
+                renderDOM();
+            }
+        });
+
+        cCanvas.addEventListener("pointermove", (e) => {
+            const pt = canvasCoords(e);
+            if (state.draggingPeer) {
+                const p = state.peers.find((item) => item.id === state.draggingPeer);
+                if (p) {
+                    p.x = Math.max(48, Math.min(cCanvas.width - 48, pt.x));
+                    p.y = Math.max(42, Math.min(cCanvas.height - 42, pt.y));
+                }
+                return;
+            }
+            const hit = state.peers.find((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < 22);
+            state.hoveredPeer = hit ? hit.id : null;
+            if (hit) peerInspector.textContent = `${hit.id} · ${hit.status} · load ${hit.load}% · ${hit.spare} · rtt ${hit.rtt}`;
+        });
+
+        function releaseDrag() {
+            state.draggingPeer = null;
+            cCanvas.classList.remove("dragging");
+        }
+        cCanvas.addEventListener("pointerup", releaseDrag);
+        cCanvas.addEventListener("pointercancel", releaseDrag);
+
+        cCanvas.addEventListener("dblclick", (e) => {
+            const pt = canvasCoords(e);
+            const hit = state.peers.find((p) => p.role === "peer" && p.status !== "stale" && Math.hypot(p.x - pt.x, p.y - pt.y) < 24);
+            if (hit) {
+                state.selectedOffload = hit.id;
+                showToast(`offload target locked: ${hit.id}`);
+                renderDOM();
+            }
+        });
+
+        let time = 0, lastCatSwitch = 0, catFrame = 0;
+
+        function loop(now) {
+            time += 0.016;
+            curMx += (targetMx - curMx) * 0.08;
+            curMy += (targetMy - curMy) * 0.08;
+            document.documentElement.style.setProperty("--mx", `${curMx.toFixed(2)}%`);
+            document.documentElement.style.setProperty("--my", `${curMy.toFixed(2)}%`);
+
+            const local = state.peers[0];
+            const target = state.peers.find((p) => p.id === state.selectedOffload) || state.peers[3];
+
+            cCtx.clearRect(0, 0, cCanvas.width, cCanvas.height);
+            for (let i = 1; i < state.peers.length; i++) {
+                const p = state.peers[i];
+                const isTarget = p.id === state.selectedOffload;
+                cCtx.save();
+                cCtx.beginPath();
+                cCtx.moveTo(local.x, local.y);
+                const cx = (local.x + p.x) * 0.5;
+                const cy = (local.y + p.y) * 0.5 - 18;
+                cCtx.quadraticCurveTo(cx, cy, p.x, p.y);
+                cCtx.strokeStyle = p.status === "busy" ? "rgba(240,168,75,0.48)" : p.status === "stale" ? "rgba(93,112,130,0.35)" : isTarget ? "rgba(78,226,192,0.72)" : "rgba(78,226,192,0.28)";
+                cCtx.lineWidth = isTarget ? 2 : 1.2;
+                if (p.status !== "healthy") cCtx.setLineDash([4, 4]);
+                cCtx.stroke();
+                cCtx.restore();
+            }
+
+            if (!reducedMotion && target && target.status !== "stale") {
+                for (const pt of state.particles) {
+                    pt.t = (pt.t + pt.speed * (state.phase === "Trial" ? 1.5 : 1)) % 1;
+                    const u = 1 - pt.t;
+                    const cx = (local.x + target.x) * 0.5;
+                    const cy = (local.y + target.y) * 0.5 - 18;
+                    const px = u * u * local.x + 2 * u * pt.t * cx + pt.t * pt.t * target.x;
+                    const py = u * u * local.y + 2 * u * pt.t * cy + pt.t * pt.t * target.y;
+                    cCtx.beginPath();
+                    cCtx.arc(px, py, 2.1, 0, Math.PI * 2);
+                    cCtx.fillStyle = state.phase === "Trial" ? "#7cc4fa" : "#4ee2c0";
+                    cCtx.fill();
+                }
+            }
+
+            for (const p of state.peers) {
+                const breath = reducedMotion ? 0 : Math.sin(time * 2.1 + p.phase) * 2.2;
+                const r = p.role === "local" ? 8.5 + breath * 0.35 : 6.2;
+                const color = p.status === "busy" ? "#f0a84b" : p.status === "stale" ? "#5d7082" : "#4ee2c0";
+
+                if (p.id === state.selectedOffload && p.role === "peer") {
+                    cCtx.beginPath();
+                    cCtx.arc(p.x, p.y, r + 6 + breath, 0, Math.PI * 2);
+                    cCtx.strokeStyle = "rgba(78,226,192,0.35)";
+                    cCtx.lineWidth = 1;
+                    cCtx.stroke();
+                }
+
+                cCtx.beginPath();
+                cCtx.arc(p.x, p.y, r, 0, Math.PI * 2);
+                cCtx.fillStyle = color;
+                cCtx.fill();
+
+                cCtx.fillStyle = "#e8eef4";
+                cCtx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+                cCtx.textAlign = "center";
+                cCtx.fillText(p.id, p.x, p.y - 14);
+
+                cCtx.fillStyle = "#8fa3b5";
+                cCtx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+                cCtx.fillText(p.role === "local" ? "local" : `${p.status} · ${p.load}%`, p.x, p.y + 22);
+            }
+
+            const catInterval = Math.max(110, 560 - state.load * 4.5);
+            if (!reducedMotion && now - lastCatSwitch > catInterval) {
+                catFrame = (catFrame + 1) % catFrames.length;
+                lastCatSwitch = now;
+            }
+            drawRuncat(catFrame);
+            drawScope();
+            requestAnimationFrame(loop);
+        }
+
+        renderDOM();
+        requestAnimationFrame(loop);
+    </script>
+</body>
+
+</html>
