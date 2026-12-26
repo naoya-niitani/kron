@@ -1,65 +1,61 @@
-# インフラ・VM 検証基盤ガイド
+# Infrastructure
 
-`kron` におけるビルド・テスト環境と、QEMU/KVM 最小 VM によるブート・常駐デーモン検証の境界および運用導線をまとめます
-コア状態・世代遷移・IPC 契約などの概念正本は `docs/` 配下の各仕様書を参照してください
+本ドキュメントは、`kron` を動かすための開発・検証環境、OS/VM 境界、ストレージ／ソケット規約、および実装・運用時のガードレールを定義する。
 
-## 1. 役割分担と境界
+設計境界は `architecture.md`、配線とフローは `system.md`、機能要件は `capabilities.md`、進行順は `plan.md` を参照する。
 
-* **ビルド・単体検証（コンテナ／ホスト）**：`kron-core` の状態遷移・不変条件、`kron-ipc` の NDJSON 契約、`krond` / `kron` のテストを高速に回します
-* **隔離ブート・常駐検証（QEMU/KVM 最小 VM）**：`initramfs` から `rootfs.ext4` へ移譲し、本丸側で `krond` 常駐と `kron` からの状態維持を検証します
-* **非共有の原則**：作業ディレクトリや生成物の所有権ズレを避けるため、ビルド側と VM 側の境界を分け、必要に応じて所有権を回収します
+## 1. Environment & Topology
 
-## 2. スクリプト構成と外部化ファイル
+`kron` の基盤は「軽量な確認ループ」と「本番に近い隔離境界」を両立させるため、ホスト開発環境・デーモン常駐・仮想化／実機基板を分離する。
 
-* `infra/qemu/setup.sh`：ホスト準備、カーネルビルド、`initramfs` 生成を順に実行する非対話ビルド入口
-* `infra/qemu/run-vm.sh`：`setup.sh` の流れを踏襲しつつ、任意での `rootfs.ext4` 生成、成果物・作業領域の所有権回収、`boot.sh` 起動をまとめた常設導線（`--with-rootfs` / `--no-boot` / `--no-chown`）
-* `infra/qemu/build-initramfs.sh`：`initramfs-files/` を用いた `initramfs` 再パック
-* `infra/qemu/build-rootfs.sh`：`rootfs-files/` を用いた `rootfs.ext4` 生成
-* `infra/qemu/boot.sh`：QEMU VM 起動エントリ
-* `infra/qemu/initramfs-files/init`：擬似 FS と `/run` の `tmpfs` 確保、`chroot` 経由の `kron-startd` 自動起動、`PATH` 設定、条件付き `switch_root` / シェルフォールバック
-* `infra/qemu/rootfs-files/`：`kron-startd`、`kron-check-boot`、`os-release`
-* `infra/qemu/artifacts/`：生成物（`bzImage`、`initramfs.cpio.gz`、`rootfs.ext4`）
-* `infra/qemu/share/`：共有ディレクトリ（`virtfs` / `kron_share` 連携用）
+```mermaid
+flowchart TB
+    subgraph DevHost["開発・検証基盤"]
+        WSL["WSL / devcontainer / Rust toolchain"]
+        QEMU["QEMU VM（起動・ro/rw 分離検証）"]
+    end
 
-## 3. 基本ワークフロー
+    subgraph Runtime["ノード実行基盤（Linux / OS）"]
+        RO["Read-Only Root / 検証済み成果物"]
+        RW["揮発・永続分離領域（状態・台帳）"]
+        Sock["Unix Domain Socket<br/>/run/kron/krond.sock"]
+    end
 
-1. **ビルド〜起動（必要に応じて `rootfs.ext4` も生成）**
+    subgraph Daemons["制御・外周プロセス"]
+        Krond["krond（単一ライター・二重起動ガード）"]
+        CLI["kron CLI（status / events / --json）"]
+        UI["Desktop UI / Advisory Workers"]
+    end
 
-```bash
-./infra/qemu/run-vm.sh --with-rootfs
+    WSL -->|ビルド・テスト| QEMU
+    QEMU --> RO
+    QEMU --> RW
+    Krond <--> Sock
+    CLI <--> Sock
+    UI <--> Sock
+    Krond --- RO
+    Krond --- RW
+
 ```
 
-2. **成果物のみ作成**
+## 2. Core Guardrails & Operational Rules
 
-```bash
-./infra/qemu/run-vm.sh --no-boot
-```
+| 領域 | ガードレール | 具体的な扱い | 違反時の退避・挙動 |
+| --- | --- | --- | --- |
+| **デーモン単一化** | 二重起動の防止と残留回収 | `krond` 起動時にソケット生存を確認し、死んだ残留ソケットのみ回収 | 既存稼働中なら起動を拒否し、衝突理由を明示 |
+| **要求直列化** | 状態遷移の競合回避 | 同期モデル（`std` 同期等）を基本とし、遷移を 1 本の経路へ集約 | 不整合要求は拒否し、既存スナップショットを維持 |
+| **ストレージ分離** | `ro` 基盤と書き込み領域の隔離 | 実行バイナリ／ベース層と、台帳・ドラフト・キャッシュを分離 | 書き込み不能時は `Degraded` へ倒し、捏造しない |
+| **退避路の常設** | UI／推論停止時の生存性 | 描画やローカル AI が落ちても `kron` CLI で診断・操作可能にする | `status` / `events` / `--json` で原因切り分け |
+| **リソース予算** | 応答性優先の縮退 | 推論・同期・描画に上限を設け、常時ポーリングを避ける | 予算超過時は外周処理を抑制し、決定的経路へ切替 |
 
-3. **VM 内の疎通・世代遷移確認**
+## 3. Runtime Conventions
 
-```bash
-kron status
-kron trial vm-boot-check
-kron commit
-kron events
-kron-check-boot
-```
+* **IPC ソケット**：`/run/kron/krond.sock` を基準とし、権限・ライフサイクルをデーモン側で管理する。
+* **出力・診断**：人間向け表示と機械可読出力（`--json`）を分け、ログの常時画面占有を避ける。
+* **マイクロ反復**：基盤周りの変更は 15〜30 分単位に区切り、テスト 1 本または境界確認 1 つで完結させる。
 
-## 4. 同梱とランタイム境界の注意点
+## 4. Non-Negotiable Constraints
 
-* バイナリは共有ライブラリ差異を避けるため静的リンクを優先し、`rootfs.ext4` 側へ配置します。
-* 初期検証でルート側が読み取り専用（`ro`）でも動くよう、ソケットは揮発領域（`/run/kron/krond.sock`）に置きます。
-* 永続スナップショットは書き込み可能な領域・方式が確定した段階で段階導入します。
-
-## 5. 切り分けメモ
-
-* **`kron` / `kron-check-boot` が見つからない**：`PATH` に `/usr/local/bin` が含まれるか確認します。
-* **読み取り専用ルートでの起動失敗**：`/run` および `/run/kron` が `tmpfs` として確保されているか確認します。
-* **所有権のズレ**：`root` 作成が残った成果物や作業ディレクトリは、`run-vm.sh` の所有権回収でホストユーザーへ揃えます。
-* **一時ファイルの残骸**：動作確認後はルート直下の `tmp.sh` などを片付けます。
-
-## 6. 段階導入のガードレール
-
-* **Phase 1（完了）**：ブート境界と基本起動の確認。
-* **Phase 2（進行中）**：`krond` 常駐化、`kron` の薄いクライアント化、旧擬似シェル系撤去、JSON 出力対応。
-* **Phase 3（後続）**：共有操作口・ブリッジを介した外部フロントエンド接続。
+1. **不可逆領域の保護**：世代（`gen`）の復元や再起動を経ても、単調増加カウンタや監査・刻印を巻き戻さない。
+2. **外周の非侵食**：UI・ローカル AI・外部計算・ピア観測は、検証と承認なしでコアの確定状態へ書き込まない。
+3. **嘘をつかない縮退**：取得不能・切断・検証失敗時は、過去値や推測値を「最新状態」として偽装しない。

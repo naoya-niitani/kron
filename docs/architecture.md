@@ -1,50 +1,66 @@
-# kron アーキテクチャとモジュール構成
+# Architecture
 
-本ドキュメントは、`kron` の全体アーキテクチャとモジュール境界を定義します。IPC 契約は [`krond-ipc.md`](./krond-ipc.md)、デーモン実装方針は [`rust-daemon-architecture.md`](./rust-daemon-architecture.md)、コマンド仕様は [`command.md`](./command.md)、論理的な状態・ランタイム境界は [`filesystem.md`](./filesystem.md) を参照してください。
+本ドキュメントは、`kron` がいかなる状況でも破ってはならない設計境界と不変条件を定義する。
+コンポーネント配線やデータフローは `system.md`、機能要件は `capabilities.md`、画面構成は `ui-layout.md`、進行順は `plan.md` を参照する。
 
-## 1. 設計の基本原則
+## 1. Overall Topology & Boundary Map
 
-* **真実源の一元化**：ノード状態、世代遷移、3 層データ境界、単調増加カウンタ、イベント履歴、ピア鮮度、自律評価は常駐デーモン `krond` が直列化保持します。
-* **薄いクライアント**：`kron` CLI はインメモリ状態や擬似 VFS を持たず、IPC ソケット（既定 `/run/kron/krond.sock`）経由で NDJSON リクエストを送信し、テキストまたは JSON を出力します。
-* **外部環境への委譲**：擬似シェル・擬似 VFS 系の過渡期コンポーネントは廃止対象とし、シェル操作やファイル確認は実行環境側の標準ツールへ委譲します。
-* **同期ベースの軽量性**：非同期ランタイムを避け、標準のソケット待受と同期プリミティブで構成します。
-* **依存の一方向性**：`kron-core`（最下層）→ `kron-ipc`（ワイヤ契約）→ `krond` / `kron`（バイナリ層）の順で参照し、循環依存を防ぎます。
-
-## 2. システム境界
+Linux カーネルやハードウェア、UI、ローカル AI、エッジ／クラウドのいずれも `kron-core` の真実源を直接書き換えない前提で、境界の外周に配置する。
 
 ```mermaid
-flowchart LR
-    subgraph Client["クライアント側"]
-        Kron["kron CLI（薄いクライアント）"]
-        Bridge["外部フロントエンド / ブリッジ"]
+flowchart TB
+    subgraph EdgeCloud["Edge / Cloud Mesh"]
+        Peers["独立ノード群（余剰・鮮度・気配の共有）"]
     end
 
-    subgraph Daemon["常駐ノード境界"]
-        Krond["krond（常駐デーモン・Single Writer）"]
-        Core["kron-core（状態機械・不変条件）"]
-        Sock["IPC ソケット（既定 /run/kron/krond.sock）"]
+    subgraph Node["Single Node Boundary"]
+        subgraph Outer["Outer / Peripheral Layer"]
+            UI["Desktop UI<br/>（表示・⌘K・RunCat）"]
+            AI["Local AI Worker<br/>（隔離推論・仮案生成）"]
+            CLI["kron CLI<br/>（診断・操作・退避）"]
+        end
 
-        Krond --> Core
-        Krond --- Sock
-        Kron -->|NDJSON| Sock
-        Bridge -.->|操作口| Sock
+        subgraph Control["Daemon / IPC Boundary"]
+            Krond["krond<br/>（単一ライター・直列化・ソケット）"]
+        end
+
+        subgraph Core["Core Truth Source"]
+            KC["kron-core<br/>（世代遷移・3層境界・単調増加カウンタ）"]
+        end
+
+        subgraph OS_HW["OS / Hardware Substrate"]
+            Kernel["Linux Kernel / VM<br/>（ro/rw・プロセス・ソケット）"]
+            HW["Hardware<br/>（CPU/GPU・メモリ・I/O・クロック）"]
+        end
     end
+
+    Peers <-->|鮮度フィルタ・非侵食| Krond
+    UI <-->|snapshot / 要求| Krond
+    AI -.->|非同期・仮案のみ| Krond
+    CLI <-->|NDJSON / 退避路| Krond
+    Krond <--> KC
+    Krond --- Kernel --- HW
 
 ```
 
-## 3. 依存方向と撤去方針
+## 2. Non-Negotiable Boundaries
 
-* **依存の方向**：`kron-core`（状態・不変条件）→ `kron-ipc`（ワイヤ契約）→ `krond` / `kron`（常駐デーモン・薄い CLI）の順で固定し、循環依存を作らない。
-* **旧コンポーネントの扱い**：擬似 VFS、過渡期ディスパッチャ、旧 TUI などの擬似シェル系は廃止・退避対象とし、状態保持やコマンド解釈へ介入させない[cite: 7]。
-* **ファイル単位の責務**：クレート内部の分割やバイナリ実装の詳細は [`rust-daemon-architecture.md`](./rust-daemon-architecture.md) に委譲する[cite: 7]。
+* **依存の単方向性**：UI・CLI・ローカル AI・ピア連携・永続化は `kron-core` の契約に従い、`kron-core` は OS/HW・ネットワーク・描画へ依存しない。
+* **単一ライター原則**：状態遷移を確定できるのは `krond` の直列化ループのみとし、外部入力やリモート観測からの直接改変を禁じる。
+* **不可逆性の保護**：世代（`gen`）を `Rollback` しても、単調増加カウンタや監査・刻印は巻き戻さない。
 
-## 4. テストと検証の階層
+## 3. Cross-Layer Rules
 
-* **ユニットテスト（`core` / `ipc`）**：状態遷移、不変条件、NDJSON パース、エラーコード変換を検証します。
-* **デーモン結合テスト**：一時 IPC ソケットで `krond` を起動し、連続コマンド・停止シグナル・残留ソケット回収を確認します。
-* **常駐ノード検証**：起動済み `krond` に対して状態照会・試行・確定・イベント取得・出力形式（テキスト／JSON）を検証します。
+| 領域 | 許可される関与 | 禁止される関与 | 設計上の狙い |
+| --- | --- | --- | --- |
+| **Linux / OS** | プロセス管理、`ro`/`rw` 分離、Unix ソケット提供 | カーネル固有前提を `kron-core` へ混入させること | 移植性と起動耐性を保つため |
+| **Hardware** | 負荷・時刻・ストレージ I/O の観測と実行基盤 | ハードウェア割込みや計測値による不可逆領域の直書き | 計測ノイズで状態整合を壊さないため |
+| **UI** | `snapshot` 描画、外周メモ（`Notes`）、操作要求送信 | UI 側の状態遷移保持、擬似 VFS 実体管理、常時ログ依存 | 描画系が落ちても操作・診断を失わないため |
+| **Local AI** | 隔離ワーカーでの仮案生成、タイムアウト・予算制御 | `krond` 同期ループの専有、未検証出力の直接 `Commit` | 推論遅延や揺らぎで OS 応答を止めないため |
+| **Edge / Cloud** | ピアの生存・余剰・鮮度の共有、分断時の単体継続 | 他ノード状態による自ノード世代の上書き・巻き戻し | 中央集権化と連鎖障害を防ぐため |
 
-## 5. 将来拡張の境界
+## 4. Failure & Degradation Invariants
 
-* **永続スナップショット**：書き込み可能な状態領域を確保した段階で、一時ファイル＋アトミック置換による保存を `krond` へ追加します。
-* **台帳・分散通信・隔離ワーカー**：単一ノードの `krond`＋`kron` 安定後に、追記型台帳、ピア同期トランスポート、重量級推論ワーカーを別モジュール／クレートとして接続します。
+* **捏造の禁止**：ソケット切断や取得不能時に、過去値・推測値・リモート観測を「確定した最新状態」として偽装しない。
+* **退避路の常設**：UI やローカル AI が停止・縮退しても、`krond` と `kron` CLI（`status` / `events` / `--json`）による確認・復旧経路を維持する。
+* **安全側フォールバック**：予算超過や不整合はリトライで塞がず、拒否・エラー返却・縮退（`Degraded`）へ倒す。
