@@ -4,26 +4,20 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>kron — Spatial Canvas (UX Polish)</title>
+    <title>kron — UI Layout Spec (Dedicated Modals Mock)</title>
     <style>
         :root {
-            --bg: #070b0f;
-            --bg-dot: rgba(148, 176, 196, 0.14);
-            --hairline: rgba(154, 186, 208, 0.18);
-            --ink: #e8eef4;
-            --muted: #8fa3b5;
-            --dim: #5d7082;
-            --accent: #4ee2c0;
-            --accent-soft: rgba(78, 226, 192, 0.14);
-            --warn: #f0a84b;
-            --trial: #7cc4fa;
-            --trial-soft: rgba(124, 196, 250, 0.09);
-            --mx: 58%;
-            --my: 46%;
-            --aura-a: rgba(78, 226, 192, 0.18);
-            --aura-b: rgba(56, 132, 186, 0.14);
-            --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Noto Sans Mono", monospace;
-            --sans: ui-sans-serif, system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+            --bg-0: #060b12;
+            --surface: rgba(12, 22, 34, 0.88);
+            --surface-strong: rgba(8, 14, 23, 0.96);
+            --term-bg: #04080e;
+            --line: rgba(118, 206, 222, 0.22);
+            --line-strong: rgba(118, 206, 222, 0.44);
+            --text: #e2edf3;
+            --muted: #849bad;
+            --teal: #57e3d4;
+            --amber: #f3b44d;
+            --red: #ef6461;
         }
 
         * {
@@ -33,1237 +27,1392 @@
         html,
         body {
             margin: 0;
-            min-height: 100%;
-            background: var(--bg);
-            color: var(--ink);
-            font-family: var(--sans);
-            -webkit-font-smoothing: antialiased;
-            overflow-x: hidden;
-        }
-
-        body[data-phase="Trial"] {
-            --aura-a: rgba(124, 196, 250, 0.22);
-            --aura-b: rgba(110, 108, 232, 0.14);
-        }
-
-        body[data-load="high"] {
-            --aura-a: rgba(240, 168, 75, 0.22);
-            --aura-b: rgba(78, 226, 192, 0.11);
-        }
-
-        /* Pointer-reactive animated gradient field */
-        .ambient-gradient {
-            position: fixed;
-            inset: -12%;
-            pointer-events: none;
-            z-index: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            color: var(--text);
+            font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
             background:
-                radial-gradient(520px circle at var(--mx) var(--my), var(--aura-a), transparent 62%),
-                radial-gradient(760px circle at calc(100% - var(--mx) * 0.45) calc(100% - var(--my) * 0.4), var(--aura-b), transparent 68%),
-                radial-gradient(circle at 50% 50%, rgba(16, 36, 52, 0.45), transparent 75%);
-            filter: blur(18px);
-            animation: auraDrift 14s ease-in-out infinite alternate;
-            transition: --aura-a 500ms ease, --aura-b 500ms ease;
+                radial-gradient(circle at 50% 50%, rgba(28, 72, 92, 0.34) 0%, rgba(10, 21, 34, 0.85) 48%, var(--bg-0) 100%);
         }
 
-        @keyframes auraDrift {
-            0% {
-                transform: translate3d(-1.5%, -1%, 0) scale(1);
-            }
-
-            50% {
-                transform: translate3d(1.2%, 1.4%, 0) scale(1.03);
-            }
-
-            100% {
-                transform: translate3d(-0.6%, 1.8%, 0) scale(0.99);
-            }
+        .mono {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         }
 
-        body::before {
-            content: "";
+        .muted {
+            color: var(--muted);
+        }
+
+        /* Top Menu Bar */
+        .menubar {
             position: fixed;
-            inset: 0;
-            pointer-events: none;
-            z-index: 1;
-            background-image: radial-gradient(var(--bg-dot) 1px, transparent 1px);
-            background-size: 24px 24px;
-            mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0.24) 85%, transparent);
-        }
-
-        /* Subtle Trial overlay frame */
-        .trial-veil {
-            position: fixed;
-            inset: 44px 0 42px;
-            pointer-events: none;
-            opacity: 0;
-            border: 1px solid rgba(124, 196, 250, 0.35);
-            background: radial-gradient(circle at var(--mx) var(--my), var(--trial-soft), transparent 60%);
-            transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
-            z-index: 4;
-        }
-
-        body[data-phase="Trial"] .trial-veil {
-            opacity: 1;
-        }
-
-        .canvas-shell {
-            position: relative;
-            z-index: 2;
-            min-height: 100vh;
-            display: grid;
-            grid-template-rows: 44px 1fr 42px;
-        }
-
-        :focus-visible {
-            outline: 1.5px solid var(--accent);
-            outline-offset: 2px;
-        }
-
-        /* Top hairline bar */
-        .topbar {
+            inset: 0 0 auto 0;
+            height: 28px;
+            z-index: 30;
             display: flex;
             align-items: center;
             justify-content: space-between;
             gap: 12px;
-            padding: 0 20px;
-            border-bottom: 1px solid var(--hairline);
-            background: rgba(7, 11, 15, 0.74);
+            padding: 0 12px;
+            font-size: 11.5px;
+            background: var(--surface-strong);
+            border-bottom: 1px solid var(--line);
             backdrop-filter: blur(10px);
-            font-family: var(--mono);
-            font-size: 12px;
-            color: var(--muted);
-            position: sticky;
-            top: 0;
-            z-index: 10;
         }
 
-        .top-group {
+        .menubar-group {
             display: flex;
             align-items: center;
-            gap: 12px;
+            gap: 10px;
             min-width: 0;
-            flex-shrink: 0;
+            white-space: nowrap;
         }
 
-        .phase-pill {
+        .brand {
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            color: var(--text);
+        }
+
+        .sep {
+            color: rgba(132, 155, 173, 0.45);
+        }
+
+        .runcat {
             display: inline-flex;
             align-items: center;
-            gap: 6px;
-            padding: 2px 9px;
-            border-radius: 999px;
-            border: 1px solid rgba(78, 226, 192, 0.35);
-            color: var(--accent);
-            background: var(--accent-soft);
-            white-space: nowrap;
-            transition: all 280ms ease;
+            gap: 5px;
+            color: var(--teal);
         }
 
-        body[data-phase="Trial"] .phase-pill {
-            border-color: rgba(124, 196, 250, 0.5);
-            color: var(--trial);
-            background: rgba(124, 196, 250, 0.14);
+        .runcat[data-phase="Degraded"] {
+            color: var(--amber);
         }
 
-        .dot {
-            width: 6px;
-            height: 6px;
-            border-radius: 50%;
-            background: currentColor;
-            animation: pulse 2.4s ease-in-out infinite;
+        .runcat[data-phase="Disconnected"] {
+            color: var(--red);
         }
 
-        @keyframes pulse {
+        .runcat-sprite {
+            display: inline-flex;
+            align-items: center;
+            transform-origin: center bottom;
+            animation: runcat-hop var(--stride, 0.42s) ease-in-out infinite;
+        }
+
+        .runcat-leg-a {
+            transform-origin: 7px 9.8px;
+            animation: leg-swing-a var(--stride, 0.42s) ease-in-out infinite;
+        }
+
+        .runcat-leg-b {
+            transform-origin: 12.5px 9.8px;
+            animation: leg-swing-b var(--stride, 0.42s) ease-in-out infinite;
+        }
+
+        .runcat-tail {
+            transform-origin: 3px 8px;
+            animation: tail-wave var(--stride, 0.42s) ease-in-out infinite;
+        }
+
+        @keyframes runcat-hop {
 
             0%,
             100% {
-                transform: scale(1);
-                opacity: 0.9;
+                transform: translateY(0);
             }
 
             50% {
-                transform: scale(1.35);
-                opacity: 0.45;
+                transform: translateY(-2px);
             }
         }
 
-        .runcat-wrap {
-            display: inline-flex;
+        @keyframes leg-swing-a {
+
+            0%,
+            100% {
+                transform: rotate(28deg);
+            }
+
+            50% {
+                transform: rotate(-32deg);
+            }
+        }
+
+        @keyframes leg-swing-b {
+
+            0%,
+            100% {
+                transform: rotate(-30deg);
+            }
+
+            50% {
+                transform: rotate(30deg);
+            }
+        }
+
+        @keyframes tail-wave {
+
+            0%,
+            100% {
+                transform: rotate(-14deg);
+            }
+
+            50% {
+                transform: rotate(18deg);
+            }
+        }
+
+        .cmdk-trigger {
+            border: 0;
+            background: transparent;
+            color: var(--text);
+            font-size: 11px;
+            padding: 2px 6px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .cmdk-trigger:hover {
+            background: rgba(118, 206, 222, 0.14);
+        }
+
+        /* Desktop Field */
+        .desktop {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            padding-top: 28px;
+        }
+
+        canvas#field-canvas {
+            position: absolute;
+            inset: 28px 0 0 0;
+            width: 100%;
+            height: calc(100% - 28px);
+            display: block;
+        }
+
+        /* Left Icon Rail */
+        .icon-rail {
+            position: relative;
+            z-index: 10;
+            width: 96px;
+            padding: 16px 6px 80px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .rail-item {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 2px;
+            padding: 7px 4px;
+            border: 1px solid transparent;
+            border-radius: 8px;
+            background: rgba(8, 15, 24, 0.45);
+            color: var(--text);
+            font-size: 10px;
+            cursor: pointer;
+            transition: background 140ms ease, border-color 140ms ease;
+        }
+
+        .rail-item svg {
+            width: 20px;
+            height: 20px;
+            stroke: currentColor;
+            fill: none;
+            stroke-width: 1.5;
+        }
+
+        .rail-sub {
+            font-size: 8.5px;
+            color: var(--muted);
+        }
+
+        .rail-item[aria-pressed="true"],
+        .rail-item:hover {
+            background: rgba(118, 206, 222, 0.14);
+            border-color: var(--line-strong);
+            color: var(--teal);
+        }
+
+        .rail-item[aria-pressed="true"]::after {
+            content: "";
+            position: absolute;
+            left: 0;
+            top: 6px;
+            bottom: 6px;
+            width: 2.5px;
+            border-radius: 2px;
+            background: var(--teal);
+        }
+
+        /* Floating Windows */
+        .win {
+            position: fixed;
+            z-index: 15;
+            border-radius: 10px;
+            background: var(--surface);
+            border: 1px solid var(--line-strong);
+            backdrop-filter: blur(14px);
+            box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48);
+            overflow: hidden;
+            transition: border-color 240ms ease;
+        }
+
+        .win.hidden {
+            display: none;
+        }
+
+        .win[data-phase="Trial"] {
+            border-color: rgba(243, 180, 77, 0.65);
+        }
+
+        .win-titlebar {
+            height: 30px;
+            padding: 0 10px 0 12px;
+            display: grid;
+            grid-template-columns: 54px 1fr 54px;
+            align-items: center;
+            background: rgba(255, 255, 255, 0.04);
+            border-bottom: 1px solid var(--line);
+            font-size: 12px;
+            color: var(--muted);
+            cursor: grab;
+            user-select: none;
+        }
+
+        .win-titlebar:active {
+            cursor: grabbing;
+        }
+
+        .dots {
+            display: flex;
+            gap: 6px;
+        }
+
+        .dot-btn {
+            width: 10px;
+            height: 10px;
+            padding: 0;
+            border: 0;
+            border-radius: 50%;
+            background: rgba(226, 237, 243, 0.28);
+            cursor: pointer;
+        }
+
+        .dot-btn.close:hover {
+            background: var(--red);
+        }
+
+        .win-title {
+            text-align: center;
+            color: var(--text);
+            font-weight: 500;
+        }
+
+        .win-close {
+            justify-self: end;
+            border: 0;
+            background: transparent;
+            color: var(--muted);
+            font-size: 12px;
+            cursor: pointer;
+            padding: 2px 6px;
+            border-radius: 4px;
+        }
+
+        .win-close:hover {
+            color: var(--text);
+            background: rgba(255, 255, 255, 0.08);
+        }
+
+        .win-notes {
+            top: 112px;
+            left: 162px;
+            width: 344px;
+        }
+
+        .win-notes .win-body {
+            padding: 18px 20px;
+        }
+
+        .notes-heading {
+            margin: 0 0 10px;
+            font-size: 17px;
+            font-weight: 600;
+        }
+
+        .notes-copy {
+            margin: 0;
+            font-size: 12.5px;
+            line-height: 1.7;
+            color: rgba(226, 237, 243, 0.88);
+            white-space: pre-line;
+        }
+
+        .win-peers {
+            right: 124px;
+            bottom: 92px;
+            width: 268px;
+        }
+
+        .win-peers .win-body {
+            padding: 12px 16px;
+        }
+
+        .peer-item {
+            display: flex;
             align-items: center;
             gap: 8px;
-            white-space: nowrap;
-        }
-
-        .runcat-canvas {
-            display: block;
-            width: 48px;
-            height: 20px;
-            image-rendering: pixelated;
-        }
-
-        .scope-canvas {
-            display: block;
-            width: 64px;
-            height: 18px;
-            opacity: 0.85;
-        }
-
-        .peer-dots {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
+            padding: 5px 0;
+            font-size: 12px;
         }
 
         .peer-dot {
             width: 7px;
             height: 7px;
             border-radius: 50%;
-            background: var(--accent);
-            transition: transform 240ms ease, background 240ms ease;
+            background: var(--teal);
+            flex: 0 0 auto;
+            animation: dot-breath 3.6s ease-in-out infinite;
         }
 
-        .peer-dot.busy {
-            background: var(--warn);
+        .peer-dot.amber {
+            background: var(--amber);
         }
 
         .peer-dot.stale {
-            background: var(--dim);
+            background: var(--muted);
+            opacity: 0.55;
+            animation: none;
         }
 
-        .counter-stamp {
-            font-variant-numeric: tabular-nums;
-            white-space: nowrap;
-            padding: 2px 7px;
-            border-radius: 4px;
-            transition: background 450ms ease, color 450ms ease;
+        @keyframes dot-breath {
+
+            0%,
+            100% {
+                transform: scale(1);
+                opacity: 0.78;
+            }
+
+            50% {
+                transform: scale(1.25);
+                opacity: 1;
+            }
         }
 
-        .counter-stamp.ticked {
-            background: rgba(78, 226, 192, 0.2);
-            color: var(--accent);
+        /* Dedicated Inspector Modal */
+        .win-modal {
+            top: 76px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: min(640px, calc(100vw - 136px));
+            z-index: 35;
         }
 
-        .cmd-trigger {
-            appearance: none;
-            border: 1px solid var(--hairline);
-            background: rgba(255, 255, 255, 0.03);
-            color: var(--muted);
-            font-family: var(--mono);
-            font-size: 11px;
-            padding: 4px 10px;
-            border-radius: 6px;
-            cursor: pointer;
-            white-space: nowrap;
-        }
-
-        .cmd-trigger:hover {
-            color: var(--ink);
-            border-color: rgba(154, 186, 208, 0.45);
-        }
-
-        /* Main 3-column frameless space with hover gradient sheen */
-        .stage {
-            display: grid;
-            grid-template-columns: minmax(300px, 1.12fr) minmax(320px, 1.24fr) 225px;
-            align-items: center;
-            gap: 36px;
-            padding: 36px 44px;
-        }
-
-        .zone {
-            position: relative;
-            border-radius: 16px;
+        .win-modal .win-body {
             padding: 16px 18px;
-            background: radial-gradient(280px circle at var(--lx, 50%) var(--ly, 50%), rgba(232, 238, 244, 0.06), transparent 72%);
-            transition: background 180ms ease;
+            font-size: 12px;
+            line-height: 1.6;
+            max-height: calc(100vh - 165px);
+            overflow-y: auto;
         }
 
-        .eyebrow {
-            font-family: var(--mono);
+        .pill {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 10.5px;
+            border: 1px solid var(--line);
+            color: var(--teal);
+            background: rgba(87, 227, 212, 0.08);
+        }
+
+        .pill.warn {
+            color: var(--amber);
+            border-color: rgba(243, 180, 77, 0.45);
+            background: rgba(243, 180, 77, 0.1);
+        }
+
+        .btn {
+            padding: 6px 10px;
+            border-radius: 6px;
+            border: 1px solid var(--line-strong);
+            background: rgba(16, 30, 46, 0.9);
+            color: var(--text);
             font-size: 11px;
-            letter-spacing: 0.14em;
-            color: var(--dim);
-            text-transform: uppercase;
-            margin-bottom: 14px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
+            cursor: pointer;
         }
 
-        .kbd-hint {
-            font-size: 10px;
-            letter-spacing: 0.04em;
-            color: var(--dim);
-            opacity: 0.8;
+        .btn:hover {
+            border-color: var(--teal);
+            color: var(--teal);
         }
 
-        /* Left: Thought & draft stream */
-        .draft-stream h1 {
-            margin: 0 0 16px;
-            font-size: clamp(22px, 2.3vw, 30px);
-            font-weight: 600;
-            letter-spacing: -0.01em;
+        .btn.primary {
+            border-color: var(--teal);
+            background: rgba(87, 227, 212, 0.16);
+            color: var(--text);
         }
 
-        .draft-lines {
-            list-style: none;
-            margin: 0;
-            padding: 0;
-            display: grid;
-            gap: 11px;
-            font-size: 14px;
-            line-height: 1.72;
-            color: var(--muted);
+        .btn.warn {
+            border-color: rgba(243, 180, 77, 0.65);
+            background: rgba(243, 180, 77, 0.14);
+            color: #ffe7bf;
         }
 
-        .draft-lines li {
-            position: relative;
-            padding-left: 18px;
-            border-left: 1px solid rgba(154, 186, 208, 0.22);
-            transition: all 280ms ease;
-        }
-
-        .draft-lines li.trial-diff {
-            border-left-color: var(--trial);
-            color: var(--ink);
-        }
-
-        body[data-phase="Trial"] .draft-lines li.trial-diff {
-            padding-left: 24px;
-            border-left-width: 2px;
-            background: linear-gradient(90deg, rgba(124, 196, 250, 0.12), transparent 78%);
-        }
-
-        .draft-lines li.trial-diff::after {
-            content: "trial";
-            margin-left: 8px;
-            font-family: var(--mono);
-            font-size: 10px;
-            color: var(--trial);
-            text-transform: uppercase;
-        }
-
-        .draft-lines li.history-ghost {
-            opacity: 0.45;
-            border-left-style: dashed;
-        }
-
-        .inline-note-form {
-            margin-top: 16px;
+        .row {
             display: flex;
             gap: 8px;
-        }
-
-        .inline-note-input {
-            flex: 1;
-            min-width: 0;
-            border: 0;
-            border-bottom: 1px solid var(--hairline);
-            background: transparent;
-            color: var(--ink);
-            font-family: var(--sans);
-            font-size: 13px;
-            padding: 6px 4px;
-            outline: none;
-        }
-
-        .inline-note-input:focus {
-            border-bottom-color: var(--accent);
-        }
-
-        .inline-actions {
-            margin-top: 18px;
-            display: flex;
             flex-wrap: wrap;
-            gap: 10px;
-            font-family: var(--mono);
-            font-size: 12px;
-        }
-
-        .ghost-link {
-            appearance: none;
-            border: 1px dashed rgba(154, 186, 208, 0.35);
-            background: transparent;
-            color: var(--ink);
-            padding: 6px 13px;
-            border-radius: 999px;
-            cursor: pointer;
-            transition: all 180ms ease;
-        }
-
-        .ghost-link:hover {
-            border-style: solid;
-            border-color: var(--accent);
-            transform: translateY(-1px);
-        }
-
-        .ghost-link.primary {
-            border-style: solid;
-            border-color: rgba(124, 196, 250, 0.45);
-            color: var(--trial);
-        }
-
-        /* Center: Peer constellation */
-        .constellation {
-            display: flex;
-            flex-direction: column;
             align-items: center;
-            width: 100%;
         }
 
-        .constellation-canvas {
-            width: 100%;
-            max-width: 480px;
-            height: 310px;
-            cursor: grab;
-            touch-action: none;
+        /* Terminal View */
+        .term-wrap {
+            background: var(--term-bg);
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-size: 11.5px;
         }
 
-        .constellation-canvas.dragging {
-            cursor: grabbing;
+        .term-chips {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin-bottom: 8px;
         }
 
-        .peer-inspector {
-            margin-top: 6px;
-            min-height: 20px;
-            font-family: var(--mono);
-            font-size: 11px;
-            color: var(--muted);
-            text-align: center;
+        .term-log {
+            height: 220px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-break: break-word;
+            color: #cce7ee;
+            line-height: 1.5;
+            margin-bottom: 8px;
         }
 
-        /* Right: Temporal timeline */
-        .timeline {
-            justify-self: end;
-            width: 100%;
-            max-width: 225px;
-            font-family: var(--mono);
+        .term-line-cmd {
+            color: var(--teal);
+        }
+
+        .term-line-ok {
+            color: #9ab3c4;
+        }
+
+        .term-input-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            border-top: 1px solid rgba(118, 206, 222, 0.16);
+            padding-top: 8px;
+        }
+
+        .term-input {
+            flex: 1;
+            background: transparent;
+            border: 0;
+            color: var(--text);
+            outline: none;
             font-size: 12px;
         }
 
-        .rail {
-            position: relative;
-            padding-left: 24px;
+        /* Node / Storage / Mesh / Layers */
+        .metric-grid {
             display: grid;
-            gap: 16px;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            margin-bottom: 12px;
         }
 
-        .rail::before {
-            content: "";
-            position: absolute;
-            left: 5px;
-            top: 6px;
-            bottom: 6px;
-            width: 1px;
-            background: var(--hairline);
-        }
-
-        .gen-item {
-            position: relative;
-            color: var(--muted);
-            cursor: pointer;
-            padding: 5px 8px;
+        .metric-card {
+            padding: 10px 12px;
             border-radius: 8px;
-            background: radial-gradient(120px circle at var(--lx, 50%) var(--ly, 50%), rgba(78, 226, 192, 0.12), transparent 75%);
-            transition: background 200ms ease, color 200ms ease, transform 240ms ease;
+            border: 1px solid var(--line);
+            background: rgba(5, 10, 17, 0.72);
         }
 
-        .gen-item:hover {
-            color: var(--ink);
-        }
-
-        .gen-item::before {
-            content: "";
-            position: absolute;
-            left: -23px;
-            top: 11px;
-            width: 9px;
-            height: 9px;
-            border-radius: 50%;
-            border: 1px solid var(--muted);
-            background: var(--bg);
-            transition: all 260ms ease;
-        }
-
-        .gen-item.active {
-            color: var(--ink);
-            transform: translateX(-3px);
-        }
-
-        .gen-item.active::before {
-            border-color: var(--accent);
-            background: var(--accent);
-            box-shadow: 0 0 14px rgba(78, 226, 192, 0.65);
-        }
-
-        .gen-item.trial-node::before {
-            border-color: var(--trial);
-            background: var(--trial);
-            box-shadow: 0 0 12px rgba(124, 196, 250, 0.55);
-        }
-
-        .gen-meta {
-            display: block;
-            font-size: 10px;
-            color: var(--dim);
+        .metric-val {
+            font-size: 16px;
+            font-weight: 700;
+            color: var(--teal);
             margin-top: 2px;
         }
 
-        /* Bottom dock */
-        .dock {
+        .code-box {
+            padding: 10px 12px;
+            border-radius: 8px;
+            background: var(--term-bg);
+            border: 1px solid var(--line);
+            font-size: 11px;
+            white-space: pre-wrap;
+            color: #bfe0ea;
+        }
+
+        .layer-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            margin-top: 8px;
+        }
+
+        .layer-col {
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid var(--line);
+            background: rgba(5, 10, 17, 0.72);
+        }
+
+        .layer-col h4 {
+            margin: 0 0 6px;
+            font-size: 12px;
+            color: var(--teal);
+        }
+
+        .mount-row {
+            display: grid;
+            grid-template-columns: 185px 78px 1fr;
+            gap: 8px;
+            align-items: center;
+            padding: 7px 8px;
+            border-bottom: 1px solid rgba(118, 206, 222, 0.12);
+            font-size: 11.5px;
+        }
+
+        .check-row {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 16px;
-            padding: 0 20px;
-            border-top: 1px solid var(--hairline);
-            background: rgba(7, 11, 15, 0.74);
-            backdrop-filter: blur(10px);
-            font-family: var(--mono);
-            font-size: 11px;
-            color: var(--muted);
-            position: relative;
-            z-index: 10;
+            gap: 8px;
+            padding: 7px 8px;
+            border-bottom: 1px solid rgba(118, 206, 222, 0.12);
+            font-size: 11.5px;
         }
 
-        .dock-nav {
+        .flow-steps {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            margin: 10px 0;
+        }
+
+        .flow-step {
+            padding: 10px;
+            border-radius: 8px;
+            border: 1px solid var(--line);
+            background: rgba(5, 10, 17, 0.72);
+            font-size: 11.5px;
+        }
+
+        .flow-step.active {
+            border-color: var(--amber);
+            background: rgba(243, 180, 77, 0.1);
+        }
+
+        .bar-track {
+            height: 6px;
+            border-radius: 999px;
+            background: rgba(132, 155, 173, 0.22);
+            overflow: hidden;
+            margin-top: 4px;
+        }
+
+        .bar-fill {
+            height: 100%;
+            background: var(--teal);
+        }
+
+        .bar-fill.warn {
+            background: var(--amber);
+        }
+
+        /* Bottom Dock */
+        .dock-wrap {
+            position: fixed;
+            left: 50%;
+            bottom: 14px;
+            transform: translateX(-50%);
+            z-index: 25;
             display: flex;
-            gap: 14px;
+            align-items: center;
+            gap: 10px;
+            height: 42px;
+            padding: 0 14px;
+            border-radius: 11px;
+            background: var(--surface-strong);
+            border: 1px solid var(--line-strong);
+            backdrop-filter: blur(12px);
+            font-size: 11.5px;
+            white-space: nowrap;
         }
 
         .dock-btn {
-            appearance: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
             border: 0;
             background: transparent;
-            color: var(--muted);
-            font-family: inherit;
-            font-size: inherit;
+            color: var(--text);
+            font-size: 11.5px;
+            padding: 4px 7px;
+            border-radius: 6px;
             cursor: pointer;
-            padding: 3px 6px;
-            border-radius: 5px;
         }
 
-        .dock-btn.is-active,
-        .dock-btn:hover {
-            color: var(--accent);
-            background: rgba(78, 226, 192, 0.08);
+        .dock-btn:hover,
+        .dock-btn[aria-pressed="true"] {
+            background: rgba(118, 206, 222, 0.18);
+            color: var(--teal);
         }
 
-        /* Toast feedback */
-        .toast {
+        .dock-summary {
+            color: var(--muted);
+        }
+
+        /* Command Palette */
+        .cmdk {
             position: fixed;
-            right: 20px;
-            bottom: 54px;
-            z-index: 20;
-            font-family: var(--mono);
-            font-size: 11px;
-            color: var(--ink);
-            background: rgba(12, 18, 24, 0.92);
-            border: 1px solid var(--hairline);
-            border-radius: 8px;
-            padding: 8px 12px;
-            opacity: 0;
-            transform: translateY(8px);
-            pointer-events: none;
-            transition: opacity 200ms ease, transform 220ms ease;
+            top: 40px;
+            right: 12px;
+            z-index: 40;
+            width: 320px;
+            padding: 12px;
+            border-radius: 10px;
+            background: var(--surface-strong);
+            border: 1px solid var(--line-strong);
+            display: none;
         }
 
-        .toast.show {
-            opacity: 1;
-            transform: translateY(0);
+        .cmdk.open {
+            display: block;
         }
 
-        /* Command palette */
-        dialog {
-            border: 1px solid var(--hairline);
-            border-radius: 12px;
-            background: #0c1218;
-            color: var(--ink);
-            padding: 16px;
-            width: min(460px, calc(100vw - 32px));
-            font-family: var(--mono);
-        }
-
-        dialog::backdrop {
-            background: rgba(0, 0, 0, 0.62);
-            backdrop-filter: blur(3px);
-        }
-
-        .palette-search {
-            width: 100%;
-            border: 1px solid var(--hairline);
-            border-radius: 8px;
-            background: rgba(255, 255, 255, 0.03);
-            color: var(--ink);
-            padding: 9px 11px;
-            font-family: inherit;
-            font-size: 12px;
-            outline: none;
-        }
-
-        .palette-search:focus {
-            border-color: var(--accent);
-        }
-
-        .palette-list {
-            display: grid;
+        .cmdk-list {
+            display: flex;
+            flex-direction: column;
             gap: 6px;
-            margin-top: 10px;
+            margin-top: 8px;
         }
 
-        .palette-btn {
+        .cmdk-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
             width: 100%;
-            text-align: left;
-            border: 1px solid var(--hairline);
-            background: transparent;
-            color: var(--ink);
-            padding: 8px 10px;
-            border-radius: 8px;
-            cursor: pointer;
-            font-family: inherit;
-            font-size: 12px;
-        }
-
-        .palette-btn:hover,
-        .palette-btn[aria-selected="true"] {
-            border-color: var(--accent);
-            background: rgba(78, 226, 192, 0.08);
-        }
-
-        .snapshot-pre {
-            margin: 10px 0 0;
-            padding: 10px;
-            border-radius: 8px;
-            background: rgba(0, 0, 0, 0.45);
-            border: 1px solid var(--hairline);
+            padding: 7px 9px;
+            border-radius: 7px;
+            border: 1px solid var(--line);
+            background: rgba(16, 29, 44, 0.85);
+            color: var(--text);
             font-size: 11px;
-            color: var(--muted);
-            max-height: 200px;
-            overflow: auto;
-            white-space: pre-wrap;
+            cursor: pointer;
+            text-align: left;
         }
 
-        @media (max-width: 1020px) {
-            .stage {
-                grid-template-columns: 1fr;
-                padding: 24px 20px;
-                gap: 28px;
-            }
+        .cmdk-item:hover {
+            border-color: var(--teal);
+        }
 
-            .timeline {
-                justify-self: start;
-                max-width: none;
-            }
+        /* Spec fixture bar */
+        .fixtures {
+            position: fixed;
+            top: 36px;
+            right: 12px;
+            z-index: 20;
+            display: flex;
+            gap: 3px;
+            padding: 3px;
+            border-radius: 7px;
+            background: rgba(7, 13, 21, 0.82);
+            border: 1px solid var(--line);
+            font-size: 10.5px;
+        }
 
-            .top-hide-sm,
-            .scope-canvas {
-                display: none;
-            }
+        .fixtures.shifted {
+            top: 286px;
+        }
+
+        .fixtures button {
+            border: 0;
+            border-radius: 5px;
+            padding: 2px 6px;
+            background: transparent;
+            color: var(--muted);
+            cursor: pointer;
+        }
+
+        .fixtures button[aria-selected="true"] {
+            background: rgba(87, 227, 212, 0.2);
+            color: var(--text);
         }
 
         @media (prefers-reduced-motion: reduce) {
 
-            .ambient-gradient,
-            .dot,
-            .trial-veil,
-            .gen-item,
-            .draft-lines li,
-            .toast {
-                animation: none !important;
-                transition: none !important;
+            .runcat-sprite,
+            .runcat-leg-a,
+            .runcat-leg-b,
+            .runcat-tail,
+            .peer-dot {
+                animation: none;
+            }
+
+            .win {
+                transition: none;
             }
         }
     </style>
 </head>
 
-<body data-phase="Stable" data-load="normal">
-    <div class="ambient-gradient" aria-hidden="true"></div>
-    <div class="trial-veil" aria-hidden="true"></div>
-
-    <div class="canvas-shell">
-        <header class="topbar">
-            <div class="top-group">
-                <strong>kron</strong>
-                <span class="phase-pill" id="phasePill">
-                    <span class="dot"></span>
-                    <span id="phaseLabel">Stable // #0042</span>
+<body>
+    <header class="menubar">
+        <div class="menubar-group">
+            <span class="brand">kron</span>
+            <span id="phase-gen" class="mono muted">stable // #0042</span>
+            <span id="load-badge" class="mono muted">22% load</span>
+            <span id="runcat" class="runcat mono" data-phase="Stable" aria-label="RunCat">
+                <span class="runcat-sprite">
+                    <svg width="20" height="14" viewBox="0 0 20 14" fill="currentColor">
+                        <path class="runcat-tail" d="M3 8 Q0 5 1.5 2.5" stroke="currentColor" stroke-width="1.4"
+                            fill="none" stroke-linecap="round" />
+                        <ellipse cx="10" cy="8" rx="4.5" ry="2.6" />
+                        <circle cx="15" cy="6.2" r="2.1" />
+                        <polygon points="14.2,4.5 15.1,2.6 15.9,4.6" />
+                        <line class="runcat-leg-a" x1="7" y1="9.8" x2="5.5" y2="13.2" stroke="currentColor"
+                            stroke-width="1.4" stroke-linecap="round" />
+                        <line class="runcat-leg-b" x1="12.5" y1="9.8" x2="14.5" y2="13.2" stroke="currentColor"
+                            stroke-width="1.4" stroke-linecap="round" />
+                    </svg>
                 </span>
-                <span class="runcat-wrap">
-                    <canvas class="runcat-canvas" id="runcatCanvas" width="48" height="20" aria-hidden="true"></canvas>
-                    <span id="loadLabel">load 22%</span>
-                    <canvas class="scope-canvas" id="scopeCanvas" width="64" height="18" aria-hidden="true"></canvas>
-                </span>
+            </span>
+        </div>
+
+        <div class="menubar-group mono muted">
+            <span id="conn-summary">4 peers connected (mock bridge)</span>
+        </div>
+
+        <div class="menubar-group">
+            <span id="clock-utc" class="mono muted">22:55 UTC</span>
+            <span id="counter-chip" class="mono">[ 1,048,576 ▲ ]</span>
+            <button id="cmdk-open" class="cmdk-trigger mono" type="button">⌘K 操作</button>
+        </div>
+    </header>
+
+    <div class="desktop">
+        <canvas id="field-canvas"></canvas>
+
+        <nav class="icon-rail" aria-label="Desktop icons">
+            <button class="rail-item" type="button" data-modal="node" aria-pressed="false">
+                <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="3" />
+                    <circle cx="5" cy="7" r="2" />
+                    <circle cx="19" cy="7" r="2" />
+                    <circle cx="12" cy="20" r="2" />
+                    <path d="M7 8l3 2M17 8l-3 2M12 15v3" />
+                </svg>
+                <span>Node (local)</span>
+                <span class="rail-sub">現在地・健全性</span>
+            </button>
+            <button class="rail-item" type="button" data-toggle="win-notes" aria-pressed="true">
+                <svg viewBox="0 0 24 24">
+                    <path d="M6 3h9l4 4v14H6z" />
+                    <path d="M15 3v4h4M9 12h6M9 16h4" />
+                </svg>
+                <span>Drafts</span>
+                <span class="rail-sub">下書きメモ</span>
+            </button>
+            <button class="rail-item" type="button" data-toggle="win-peers" aria-pressed="true">
+                <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="2.5" />
+                    <circle cx="5" cy="9" r="2" />
+                    <circle cx="19" cy="9" r="2" />
+                    <circle cx="12" cy="19" r="2" />
+                    <path d="M7 10l3 1.5M17 10l-3 1.5M12 14.5V17" />
+                </svg>
+                <span>Peers</span>
+                <span class="rail-sub">周辺ノード</span>
+            </button>
+            <button class="rail-item" type="button" data-modal="timeline" aria-pressed="false">
+                <svg viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="8" />
+                    <path d="M12 7v5l3 2" />
+                </svg>
+                <span>Timeline</span>
+                <span class="rail-sub">操作履歴</span>
+            </button>
+            <button class="rail-item" type="button" data-modal="terminal" aria-pressed="false">
+                <svg viewBox="0 0 24 24">
+                    <rect x="3" y="4" width="18" height="16" rx="2" />
+                    <path d="M7 9l3 3-3 3M12 15h5" />
+                </svg>
+                <span>Terminal</span>
+                <span class="rail-sub">CLI 退避口</span>
+            </button>
+            <button class="rail-item" type="button" data-modal="storage" aria-pressed="false">
+                <svg viewBox="0 0 24 24">
+                    <path d="M5 17h14l2-7H3z" />
+                    <path d="M6 17v3h12v-3" />
+                </svg>
+                <span>Storage</span>
+                <span class="rail-sub">保存境界</span>
+            </button>
+            <button class="rail-item" type="button" data-modal="trash" aria-pressed="false">
+                <svg viewBox="0 0 24 24">
+                    <path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13" />
+                </svg>
+                <span>Trash</span>
+                <span class="rail-sub">履歴の回収</span>
+            </button>
+        </nav>
+
+        <section id="win-notes" class="win win-notes" data-phase="Stable" aria-label="Notes">
+            <div class="win-titlebar">
+                <div class="dots"><button type="button" class="dot-btn close" data-close-win="win-notes"
+                        title="閉じる"></button><span></span><span></span></div>
+                <div class="win-title">Notes（下書き・非確定）</div>
+                <button type="button" class="win-close" data-close-win="win-notes">✕</button>
             </div>
-
-            <div class="top-group top-hide-sm">
-                <span class="peer-dots" id="peerDots" aria-label="connected peers"></span>
-                <span id="sockLabel">3 peers · /run/kron/krond.sock</span>
+            <div class="win-body">
+                <h1 class="notes-heading">思考と余白</h1>
+                <p class="notes-copy">独立したノードが静かにつながる。
+                    誰かの余剰が、誰かの力になる。
+                    試行を重ね、いつか調和へ。</p>
             </div>
+        </section>
 
-            <div class="top-group">
-                <span class="counter-stamp" id="counterLabel" title="monotonic counter (never rewinds)">cnt
-                    1,048,576</span>
-                <button class="cmd-trigger" id="openPalette" type="button">⌘K</button>
+        <section id="win-peers" class="win win-peers" data-phase="Stable" aria-label="Peers">
+            <div class="win-titlebar">
+                <div class="dots"><button type="button" class="dot-btn close" data-close-win="win-peers"
+                        title="閉じる"></button><span></span><span></span></div>
+                <div class="win-title">Peers（参照のみ）</div>
+                <button type="button" class="win-close" data-close-win="win-peers">✕</button>
             </div>
-        </header>
+            <div id="peer-rows" class="win-body"></div>
+        </section>
 
-        <main class="stage">
-            <section class="zone draft-stream" aria-label="思考とドラフト">
-                <div class="eyebrow">
-                    <span>Thought &amp; Draft Stream</span>
-                    <span class="kbd-hint">t: trial · j/k: strata</span>
-                </div>
-                <h1 id="draftTitle">余剰と世代の静かな配置</h1>
-                <ul class="draft-lines" id="draftList"></ul>
-                <form class="inline-note-form" id="noteForm">
-                    <input class="inline-note-input" id="noteInput" type="text"
-                        placeholder="キャンバスへメモを追記（Trial 中は差分扱い）..." />
-                    <button class="ghost-link" type="submit">追記</button>
-                </form>
-                <div class="inline-actions">
-                    <button class="ghost-link primary" id="toggleTrial" type="button">Trial 開始</button>
-                    <button class="ghost-link" id="commitBtn" type="button" hidden>Commit</button>
-                    <button class="ghost-link" id="rollbackBtn" type="button" hidden>Rollback</button>
-                    <button class="ghost-link" id="tickBtn" type="button">tick +1</button>
-                </div>
-            </section>
-
-            <section class="zone constellation" aria-label="ピア星座">
-                <div class="eyebrow">
-                    <span>Peer Constellation</span>
-                    <span class="kbd-hint">drag: 配置 · dblclick: 確定</span>
-                </div>
-                <canvas class="constellation-canvas" id="constellationCanvas" width="480" height="310"></canvas>
-                <div class="peer-inspector" id="peerInspector">peer をクリックしてオフロード対象を切替・ドラッグで微調整</div>
-            </section>
-
-            <aside class="zone timeline" aria-label="世代タイムライン">
-                <div class="eyebrow">
-                    <span>Temporal Timeline</span>
-                    <span class="kbd-hint">preview</span>
-                </div>
-                <div class="rail" id="genRail"></div>
-            </aside>
-        </main>
-
-        <footer class="dock">
-            <div class="dock-nav" role="tablist" aria-label="キャンバス視点">
-                <button class="dock-btn is-active" data-view="flow" type="button">思考</button>
-                <button class="dock-btn" data-view="memory" type="button">記憶</button>
-                <button class="dock-btn" data-view="mesh" type="button">連鎖</button>
-                <button class="dock-btn" data-view="strata" type="button">世代</button>
-                <button class="dock-btn" id="inspectSnapshotBtn" type="button">JSON</button>
+        <section id="win-modal" class="win win-modal hidden" data-phase="Stable" aria-label="Dedicated modal">
+            <div class="win-titlebar">
+                <div class="dots"><button type="button" class="dot-btn close" id="modal-close-dot"
+                        title="閉じる"></button><span></span><span></span></div>
+                <div id="modal-title" class="win-title">Modal</div>
+                <button type="button" class="win-close" id="modal-close-btn">✕</button>
             </div>
-            <div id="dockSummary" aria-live="polite">phase=Stable · gen=42 · counter=1048576</div>
-        </footer>
+            <div id="modal-body" class="win-body"></div>
+        </section>
     </div>
 
-    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <footer class="dock-wrap" aria-label="Dock">
+        <button class="dock-btn mono" type="button" data-dock="cmdk">[ ⌘ 操作 ]</button>
+        <button class="dock-btn" type="button" data-dock="memory">記憶<span class="muted"
+                style="font-size:10px;">(境界)</span></button>
+        <button class="dock-btn" type="button" data-dock="thought">思考<span class="muted"
+                style="font-size:10px;">(仮案)</span></button>
+        <button class="dock-btn" type="button" data-dock="mesh">連鎖<span class="muted"
+                style="font-size:10px;">(共有)</span></button>
+        <button class="dock-btn" type="button" data-dock="generation">世代<span class="muted"
+                style="font-size:10px;">(確定)</span></button>
+        <button class="dock-btn" type="button" data-dock="attunement">調律<span class="muted"
+                style="font-size:10px;">(縮退)</span></button>
+        <span class="sep">|</span>
+        <span id="dock-summary" class="dock-summary mono">1,048,576 ▲ | 巻き戻し不可</span>
+    </footer>
 
-    <dialog id="palette">
-        <input class="palette-search" id="paletteSearch" type="search" placeholder="コマンドを検索 (↑↓で選択, Enterで実行)..." />
-        <div class="palette-list" id="paletteList"></div>
-        <pre class="snapshot-pre" id="snapshotPreview" hidden></pre>
-    </dialog>
+    <aside id="cmdk-palette" class="cmdk" aria-label="Command palette">
+        <div style="font-size:11.5px;font-weight:600;">世代・同期操作（モック：すべて成功）</div>
+        <div class="muted" style="font-size:10.5px;">どれを押しても不可逆カウンタは +1 されます</div>
+        <div class="cmdk-list">
+            <button type="button" class="cmdk-item" data-req="trial"><span><strong>trial</strong> — 仮の状態を試す</span><span
+                    class="pill">可逆</span></button>
+            <button type="button" class="cmdk-item" data-req="commit"><span><strong>commit</strong> —
+                    世代を確定（#gen+1）</span><span class="pill warn">確定</span></button>
+            <button type="button" class="cmdk-item" data-req="rollback"><span><strong>rollback</strong> —
+                    試行を破棄して戻す</span><span class="pill">可逆</span></button>
+            <button type="button" class="cmdk-item" data-req="tick"><span><strong>tick</strong> — 拍動を1つ進める</span><span
+                    class="pill warn">前進</span></button>
+        </div>
+        <div id="cmdk-status" class="mono" style="margin-top:8px;font-size:10.5px;color:var(--teal);">直近: 待機中 (mock-ok)
+        </div>
+    </aside>
+
+    <div class="fixtures" role="tablist" aria-label="Snapshot preview">
+        <button type="button" role="tab" data-snap="Stable" aria-selected="true">Stable</button>
+        <button type="button" role="tab" data-snap="Trial" aria-selected="false">Trial</button>
+        <button type="button" role="tab" data-snap="Degraded" aria-selected="false">Degraded</button>
+        <button type="button" role="tab" data-snap="Disconnected" aria-selected="false">Disconnected</button>
+    </div>
 
     <script>
-        const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-        const state = {
-            phase: "Stable",
-            gen: 42,
-            viewingGen: 42,
-            counter: 1048576,
-            load: 22,
-            loadHistory: Array.from({ length: 28 }, (_, i) => 20 + Math.sin(i * 0.45) * 4),
-            selectedOffload: "peer-05",
-            hoveredPeer: null,
-            draggingPeer: null,
-            view: "flow",
-            notes: [
-                { text: "負荷 70% 超で余剰ピアへオフロードする自律条件を整理", kind: "" },
-                { text: "peer-02 / peer-05 の鮮度同期を確認（4.2 GFLOPS spare）", kind: "" },
-                { text: "Trial レイヤー：オフロード閾値を 0.70 → 0.65 へ仮適用", kind: "trial-diff" }
-            ],
-            history: [
-                { gen: 42, phase: "Stable", note: "閾値 0.70 安定稼働" },
-                { gen: 41, phase: "Stable", note: "peer-05 鮮度同期" },
-                { gen: 40, phase: "Stable", note: "初期クラスタ確立" }
-            ],
-            peers: [
-                { id: "krond-01", role: "local", status: "healthy", load: 22, spare: "1.8 GFLOPS", rtt: "0.2ms", x: 215, y: 155, phase: 0 },
-                { id: "peer-02", role: "peer", status: "healthy", load: 34, spare: "2.1 GFLOPS", rtt: "1.4ms", x: 112, y: 244, phase: 1.7 },
-                { id: "peer-03", role: "peer", status: "busy", load: 88, spare: "0.1 GFLOPS", rtt: "16.2ms", x: 368, y: 78, phase: 3.1 },
-                { id: "peer-05", role: "peer", status: "healthy", load: 19, spare: "4.2 GFLOPS", rtt: "2.0ms", x: 376, y: 238, phase: 4.6 }
-            ],
-            particles: Array.from({ length: 12 }, (_, i) => ({ t: i / 12, speed: 0.004 + (i % 3) * 0.0012 }))
-        };
-
-        const commands = [
-            { id: "tick", label: "tick — カウンタ +1 ＆負荷サンプル更新" },
-            { id: "trial", label: "trial — 試作レイヤーを開始/終了" },
-            { id: "commit", label: "commit — Trial を確定し世代を +1" },
-            { id: "rollback", label: "rollback — 直前世代へ戻す（カウンタ不変）" },
-            { id: "spike", label: "spike — 負荷上昇＆一部ピアを stale 化" },
-            { id: "heal", label: "heal — ピア状態を正常へ復帰" },
-            { id: "snapshot", label: "snapshot — 現行モック JSON を表示/コピー" }
-        ];
-
-        const toastEl = document.getElementById("toast");
-        let toastTimer = null;
-        function showToast(msg) {
-            toastEl.textContent = msg;
-            toastEl.classList.add("show");
-            clearTimeout(toastTimer);
-            toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1900);
-        }
-
-        // Pointer-reactive aura & per-zone sheen
-        let targetMx = 58, targetMy = 46, curMx = 58, curMy = 46;
-        window.addEventListener("pointermove", (e) => {
-            targetMx = (e.clientX / Math.max(1, window.innerWidth)) * 100;
-            targetMy = (e.clientY / Math.max(1, window.innerHeight)) * 100;
-        }, { passive: true });
-
-        document.querySelectorAll(".zone, .gen-item").forEach((el) => {
-            el.addEventListener("pointermove", (e) => {
-                const r = el.getBoundingClientRect();
-                el.style.setProperty("--lx", `${e.clientX - r.left}px`);
-                el.style.setProperty("--ly", `${e.clientY - r.top}px`);
-            }, { passive: true });
-        });
-
-        const phaseLabel = document.getElementById("phaseLabel");
-        const loadLabel = document.getElementById("loadLabel");
-        const counterLabel = document.getElementById("counterLabel");
-        const peerDots = document.getElementById("peerDots");
-        const draftTitle = document.getElementById("draftTitle");
-        const draftList = document.getElementById("draftList");
-        const toggleTrialBtn = document.getElementById("toggleTrial");
-        const commitBtn = document.getElementById("commitBtn");
-        const rollbackBtn = document.getElementById("rollbackBtn");
-        const genRail = document.getElementById("genRail");
-        const dockSummary = document.getElementById("dockSummary");
-        const peerInspector = document.getElementById("peerInspector");
-
-        const viewTitles = {
-            flow: "余剰と世代の静かな配置",
-            memory: "世代と境界の静物",
-            mesh: "余剰の気配と経路",
-            strata: "過去世代のプレビュー"
-        };
-
-        function buildSnapshotMock() {
-            return {
-                phase: state.phase,
-                gen: state.gen,
-                counter: state.counter,
-                load_sample: Math.round(state.load),
-                selected_offload: state.selectedOffload,
-                peers: state.peers.filter((p) => p.role === "peer").map(({ id, status, load, rtt }) => ({ id, status, load, rtt }))
-            };
-        }
-
-        function renderDOM() {
-            document.body.dataset.phase = state.phase;
-            document.body.dataset.load = state.load > 75 ? "high" : "normal";
-            phaseLabel.textContent = `${state.phase} // #${String(state.gen).padStart(4, "0")}`;
-            loadLabel.textContent = `load ${Math.round(state.load)}%`;
-            counterLabel.textContent = `cnt ${state.counter.toLocaleString("en-US")}`;
-
-            const remotePeers = state.peers.filter((p) => p.role === "peer");
-            peerDots.innerHTML = remotePeers
-                .map((p) => `<span class="peer-dot ${p.status}" title="${p.id}: ${p.status}"></span>`)
-                .join("");
-
-            const isTrial = state.phase === "Trial";
-            toggleTrialBtn.textContent = isTrial ? "Trial 中止" : "Trial 開始";
-            commitBtn.hidden = !isTrial;
-            rollbackBtn.hidden = !isTrial && state.history.length <= 1;
-
-            draftTitle.textContent = viewTitles[state.view] || viewTitles.flow;
-            const isInspectingPast = state.viewingGen !== state.gen;
-            const extraLines = state.view === "memory"
-                ? [
-                    { text: "Layer 1（世代連動）：ドラフトと自律閾値", kind: "" },
-                    { text: "Layer 3（不可逆）：カウンタは rollback でも巻き戻らない", kind: "trial-diff" }
+        const SNAPSHOTS = {
+            Stable: {
+                connected: true, phase: "Stable", gen: 42, load_sample: 22, counter: 1048576,
+                socket: "/run/kron/krond.sock", utc: "22:55 UTC",
+                peers: [
+                    { id: "krond-01 (local)", state: "安定稼働", tone: "teal", surplus: "1.1 GFLOPS", fresh: 96 },
+                    { id: "peer-02", state: "接続中", tone: "teal", surplus: "2.4 GFLOPS", fresh: 88 },
+                    { id: "peer-03", state: "処理中", tone: "teal", surplus: "0.6 GFLOPS", fresh: 76 },
+                    { id: "peer-05", state: "4.2 GFLOPS 余剰", tone: "amber", surplus: "4.2 GFLOPS", fresh: 92 }
                 ]
-                : state.notes;
-
-            draftList.innerHTML = extraLines
-                .map((line) => {
-                    const cls = [line.kind, isInspectingPast ? "history-ghost" : ""].filter(Boolean).join(" ");
-                    return `<li class="${cls}">${line.text}</li>`;
-                })
-                .join("");
-
-            genRail.innerHTML = state.history
-                .map((h) => {
-                    const isCurrent = h.gen === state.gen && !isTrial;
-                    const isViewed = h.gen === state.viewingGen;
-                    const cls = ["gen-item", isCurrent ? "active" : "", isTrial && h.gen === state.gen ? "trial-node" : ""]
-                        .filter(Boolean)
-                        .join(" ");
-                    return `<div class="gen-item ${cls}" data-gen="${h.gen}" tabindex="0">
-            #${String(h.gen).padStart(4, "0")} · ${h.phase}${isViewed && h.gen !== state.gen ? " (preview)" : ""}
-            <span class="gen-meta">${h.note}</span>
-          </div>`;
-                })
-                .join("");
-
-            const target = state.peers.find((p) => p.id === state.selectedOffload);
-            if (!state.hoveredPeer && target) {
-                peerInspector.textContent = `offload target: ${target.id} (${target.spare}, ${target.rtt})`;
+            },
+            Trial: {
+                connected: true, phase: "Trial", gen: 43, load_sample: 48, counter: 1048592,
+                socket: "/run/kron/krond.sock", utc: "22:56 UTC",
+                peers: [
+                    { id: "krond-01 (local)", state: "試行中", tone: "amber", surplus: "0.9 GFLOPS", fresh: 95 },
+                    { id: "peer-02", state: "接続中", tone: "teal", surplus: "2.4 GFLOPS", fresh: 85 },
+                    { id: "peer-05", state: "4.2 GFLOPS 余剰", tone: "amber", surplus: "4.2 GFLOPS", fresh: 90 }
+                ]
+            },
+            Degraded: {
+                connected: true, phase: "Degraded", gen: 43, load_sample: 91, counter: 1048615,
+                socket: "/run/kron/krond.sock", utc: "22:57 UTC",
+                peers: [{ id: "peer-02", state: "古い観測", tone: "stale", surplus: "0.0 GFLOPS", fresh: 18 }]
+            },
+            Disconnected: {
+                connected: false, phase: "Disconnected", gen: 43, load_sample: 15, counter: 1048615,
+                socket: "/run/kron/krond.sock", utc: "mock UTC", peers: []
             }
-            dockSummary.textContent = `phase=${state.phase} · gen=${state.gen} · counter=${state.counter}`;
-        }
+        };
 
-        function bumpCounterFlash() {
-            counterLabel.classList.remove("ticked");
-            void counterLabel.offsetWidth;
-            counterLabel.classList.add("ticked");
-            setTimeout(() => counterLabel.classList.remove("ticked"), 480);
-        }
-
-        function runCmd(cmd) {
-            if (cmd === "tick") {
-                state.counter += 1;
-                state.load = Math.max(12, Math.min(92, state.load + (Math.random() > 0.45 ? 6 : -5)));
-                bumpCounterFlash();
-                showToast(`tick -> counter=${state.counter}`);
-            } else if (cmd === "trial") {
-                state.phase = state.phase === "Trial" ? "Stable" : "Trial";
-                state.viewingGen = state.gen;
-                showToast(state.phase === "Trial" ? "Trial レイヤーを展開" : "Trial を終了");
-            } else if (cmd === "commit") {
-                state.gen += 1;
-                state.phase = "Stable";
-                state.viewingGen = state.gen;
-                state.counter += 1;
-                state.history.unshift({ gen: state.gen, phase: "Stable", note: `Trial 確定 (${state.selectedOffload})` });
-                bumpCounterFlash();
-                showToast(`committed #${String(state.gen).padStart(4, "0")}`);
-            } else if (cmd === "rollback") {
-                if (state.phase === "Trial") {
-                    state.phase = "Stable";
-                    state.history.unshift({ gen: state.gen, phase: "Stable", note: "Trial ロールバック" });
-                    showToast("Trial を破棄（カウンタ不変）");
-                } else if (state.history.length > 1) {
-                    const prev = state.history[1];
-                    state.gen = prev.gen;
-                    state.viewingGen = prev.gen;
-                    state.history.unshift({ gen: state.gen, phase: "Stable", note: "巻き戻し (cnt 不変)" });
-                    showToast(`rollback -> #${String(state.gen).padStart(4, "0")}`);
-                }
-            } else if (cmd === "spike") {
-                state.load = 84;
-                state.peers[0].load = 84;
-                state.peers[2].status = "stale";
-                showToast("load spike / peer-03 stale");
-            } else if (cmd === "heal") {
-                state.load = 24;
-                state.peers[0].load = 24;
-                state.peers[2].status = "busy";
-                state.peers[1].status = "healthy";
-                state.peers[3].status = "healthy";
-                showToast("peers restored");
-            } else if (cmd === "snapshot") {
-                openPalette(true);
-                return;
-            }
-            state.loadHistory.push(state.load);
-            state.loadHistory.shift();
-            renderDOM();
-        }
-
-        // Notes & actions
-        document.getElementById("noteForm").addEventListener("submit", (e) => {
-            e.preventDefault();
-            const input = document.getElementById("noteInput");
-            const text = input.value.trim();
-            if (!text) return;
-            state.notes.push({ text, kind: state.phase === "Trial" ? "trial-diff" : "" });
-            input.value = "";
-            renderDOM();
-            showToast("メモをキャンバスへ追記");
-        });
-
-        toggleTrialBtn.addEventListener("click", () => runCmd("trial"));
-        commitBtn.addEventListener("click", () => runCmd("commit"));
-        rollbackBtn.addEventListener("click", () => runCmd("rollback"));
-        document.getElementById("tickBtn").addEventListener("click", () => runCmd("tick"));
-
-        genRail.addEventListener("click", (e) => {
-            const item = e.target.closest("[data-gen]");
-            if (!item) return;
-            state.viewingGen = Number(item.dataset.gen);
-            renderDOM();
-        });
-
-        document.querySelectorAll(".dock-btn[data-view]").forEach((btn) => {
-            btn.addEventListener("click", () => {
-                document.querySelectorAll(".dock-btn[data-view]").forEach((b) => b.classList.remove("is-active"));
-                btn.classList.add("is-active");
-                state.view = btn.dataset.view;
-                renderDOM();
-            });
-        });
-
-        // Command palette + keyboard nav
-        const palette = document.getElementById("palette");
-        const paletteSearch = document.getElementById("paletteSearch");
-        const paletteList = document.getElementById("paletteList");
-        const snapshotPreview = document.getElementById("snapshotPreview");
-        let paletteIndex = 0;
-
-        function filteredCommands() {
-            const q = paletteSearch.value.trim().toLowerCase();
-            return commands.filter((c) => c.label.toLowerCase().includes(q));
-        }
-
-        function renderPalette() {
-            const list = filteredCommands();
-            if (paletteIndex >= list.length) paletteIndex = 0;
-            paletteList.innerHTML = list
-                .map((c, i) => `<button class="palette-btn" data-cmd="${c.id}" aria-selected="${i === paletteIndex}">${c.label}</button>`)
-                .join("");
-        }
-
-        function openPalette(showJson = false) {
-            paletteSearch.value = "";
-            paletteIndex = 0;
-            snapshotPreview.hidden = !showJson;
-            if (showJson) {
-                snapshotPreview.textContent = JSON.stringify(buildSnapshotMock(), null, 2);
-                navigator.clipboard?.writeText(snapshotPreview.textContent).then(() => showToast("snapshot JSON をコピー")).catch(() => { });
-            }
-            renderPalette();
-            palette.showModal();
-            paletteSearch.focus();
-        }
-
-        document.getElementById("openPalette").addEventListener("click", () => openPalette(false));
-        document.getElementById("inspectSnapshotBtn").addEventListener("click", () => openPalette(true));
-
-        paletteSearch.addEventListener("input", () => { paletteIndex = 0; renderPalette(); });
-        paletteSearch.addEventListener("keydown", (e) => {
-            const list = filteredCommands();
-            if (!list.length) return;
-            if (e.key === "ArrowDown") { e.preventDefault(); paletteIndex = (paletteIndex + 1) % list.length; renderPalette(); }
-            else if (e.key === "ArrowUp") { e.preventDefault(); paletteIndex = (paletteIndex - 1 + list.length) % list.length; renderPalette(); }
-            else if (e.key === "Enter") { e.preventDefault(); const cmd = list[paletteIndex].id; palette.close(); runCmd(cmd); }
-        });
-
-        paletteList.addEventListener("click", (e) => {
-            const btn = e.target.closest("[data-cmd]");
-            if (!btn) return;
-            const cmd = btn.dataset.cmd;
-            palette.close();
-            runCmd(cmd);
-        });
-        palette.addEventListener("click", (e) => { if (e.target === palette) palette.close(); });
-
-        window.addEventListener("keydown", (e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-                e.preventDefault();
-                if (palette.open) palette.close();
-                else openPalette(false);
-                return;
-            }
-            const tag = document.activeElement?.tagName;
-            if (palette.open || tag === "INPUT" || tag === "TEXTAREA") return;
-            if (e.key.toLowerCase() === "t") runCmd("trial");
-            else if (e.key.toLowerCase() === "j") {
-                const idx = state.history.findIndex((h) => h.gen === state.viewingGen);
-                const next = state.history[Math.min(state.history.length - 1, idx + 1)];
-                if (next) { state.viewingGen = next.gen; renderDOM(); }
-            } else if (e.key.toLowerCase() === "k") {
-                const idx = state.history.findIndex((h) => h.gen === state.viewingGen);
-                const prev = state.history[Math.max(0, idx - 1)];
-                if (prev) { state.viewingGen = prev.gen; renderDOM(); }
-            }
-        });
-
-        // Runcat & oscilloscope
-        const runcatCtx = document.getElementById("runcatCanvas").getContext("2d");
-        const scopeCtx = document.getElementById("scopeCanvas").getContext("2d");
-        const catFrames = [
-            ["....#...#.......", "....##.##.......", "....#######.....", "..###.o.o.###...", ".############..#", "##.##########.##", "...##########...", "....#.#..#.#....", "...#........#..."],
-            ["................", "....#...#.......", "....##.##.......", "....#######.....", "..###.o.o.###...", ".############...", "..##########..##", "....##....##....", ".....#....#....."]
+        const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        let activeSnap = structuredClone(SNAPSHOTS.Stable);
+        let currentModalKey = null;
+        let timelineFilter = "all";
+        let draftText = "外周メモ: ローカル AI の要約案を Trial で検証してから Commit する。";
+        let draftChecks = { redact: true, schema: true };
+        let trashItems = [
+            { id: "ev-1", label: "確認済みイベント #4102 (Tick)", checked: true },
+            { id: "ev-2", label: "破棄済み下書きスニペット (outer-draft)", checked: true },
+            { id: "ev-3", label: "期限切れピア観測キャッシュ (peer-09)", checked: false }
         ];
+        let eventsLog = [
+            { ts: "22:55:01", kind: "sync", label: "同期完了", detail: "mock ok · gen #0042" },
+            { ts: "22:54:40", kind: "tick", label: "拍動", detail: "counter +1" },
+            { ts: "22:53:12", kind: "gen", label: "試行開始", detail: "phase -> Trial" }
+        ];
+        let termHistory = [
+            { type: "ok", text: "kron CLI escape ready (mock mode: no fake VFS, all commands return ok:true)" },
+            { type: "ok", text: "try: help | status | snapshot | peers | trial | commit | rollback | tick | events | clear" }
+        ];
+        let cmdHistory = [];
+        let historyIdx = -1;
+        let simTime = 0;
 
-        function drawRuncat(frameIdx) {
-            const ctx = runcatCtx;
-            ctx.clearRect(0, 0, 48, 20);
-            ctx.fillStyle = "#e8eef4";
-            const grid = catFrames[frameIdx % catFrames.length];
-            for (let y = 0; y < grid.length; y++) {
-                for (let x = 0; x < grid[y].length; x++) {
-                    if (grid[y][x] === "#") ctx.fillRect(x * 2.5 + 4, y * 2, 2.5, 2);
-                    if (grid[y][x] === "o") {
-                        ctx.fillStyle = state.load > 75 ? "#f0a84b" : "#070b0f";
-                        ctx.fillRect(x * 2.5 + 4, y * 2, 2.5, 2);
-                        ctx.fillStyle = "#e8eef4";
-                    }
-                }
+        function pushEvent(kind, label, detail) {
+            const ts = new Date().toISOString().slice(11, 19);
+            eventsLog = [{ ts, kind, label, detail }, ...eventsLog].slice(0, 12);
+        }
+
+        function mockDispatch(cmd) {
+            const before = { phase: activeSnap.phase, gen: activeSnap.gen, counter: activeSnap.counter };
+            activeSnap.counter += 1;
+            let summary = "";
+            if (cmd === "trial") {
+                activeSnap.phase = "Trial";
+                activeSnap.load_sample = Math.min(95, (activeSnap.load_sample ?? 25) + 12);
+                summary = `Trial 開始（カウンタ +1）`;
+            } else if (cmd === "commit") {
+                activeSnap.gen = (activeSnap.gen ?? 42) + 1;
+                activeSnap.phase = "Stable";
+                activeSnap.load_sample = Math.max(12, (activeSnap.load_sample ?? 30) - 8);
+                summary = `Commit 完了: #${String(before.gen).padStart(4, "0")} -> #${String(activeSnap.gen).padStart(4, "0")}`;
+            } else if (cmd === "rollback") {
+                activeSnap.phase = "Stable";
+                activeSnap.load_sample = Math.max(14, (activeSnap.load_sample ?? 30) - 6);
+                summary = `Rollback 完了: Trial 破棄（カウンタ維持）`;
+            } else if (cmd === "tick") {
+                activeSnap.load_sample = Math.min(95, Math.max(10, (activeSnap.load_sample ?? 22) + 3));
+                summary = `Tick 前進: ${activeSnap.counter.toLocaleString()} ▲`;
             }
+            pushEvent(cmd === "tick" ? "tick" : "gen", `cmd:${cmd}`, summary);
+            applySnapshot(activeSnap);
+            return { ok: true, cmd, summary, counter: activeSnap.counter };
         }
 
-        function drawScope() {
-            const ctx = scopeCtx;
-            ctx.clearRect(0, 0, 64, 18);
-            ctx.strokeStyle = state.load > 75 ? "#f0a84b" : "#4ee2c0";
-            ctx.lineWidth = 1.25;
-            ctx.beginPath();
-            state.loadHistory.forEach((val, idx) => {
-                const x = (idx / (state.loadHistory.length - 1)) * 62 + 1;
-                const y = 16 - (Math.min(100, Math.max(0, val)) / 100) * 14;
-                if (idx === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-            });
-            ctx.stroke();
+        function runCliCommand(raw) {
+            const line = raw.trim();
+            if (!line) return;
+            cmdHistory.unshift(line);
+            historyIdx = -1;
+            termHistory.push({ type: "cmd", text: `kron> ${line}` });
+
+            const parts = line.split(/\s+/);
+            const cmd = parts[0] === "kron" ? (parts[1] || "help") : parts[0];
+
+            if (cmd === "clear") {
+                termHistory = [];
+            } else if (cmd === "help") {
+                termHistory.push({ type: "ok", text: "commands: status, snapshot, peers, events, trial, commit, rollback, tick, clear" });
+            } else if (cmd === "status") {
+                termHistory.push({
+                    type: "ok",
+                    text: JSON.stringify({ ok: true, source: "mock", phase: activeSnap.phase, gen: activeSnap.gen, load: activeSnap.load_sample, counter: activeSnap.counter })
+                });
+            } else if (cmd === "snapshot") {
+                termHistory.push({ type: "ok", text: JSON.stringify({ ok: true, socket: activeSnap.socket, peers: activeSnap.peers.length, counter: activeSnap.counter }, null, 2) });
+            } else if (cmd === "peers") {
+                termHistory.push({ type: "ok", text: activeSnap.peers.length ? activeSnap.peers.map((p) => `${p.id}: ${p.state} (${p.surplus})`).join("\n") : "no peers (mock)" });
+            } else if (cmd === "events") {
+                termHistory.push({ type: "ok", text: eventsLog.slice(0, 5).map((e) => `[${e.ts}] ${e.label} - ${e.detail}`).join("\n") });
+            } else if (["trial", "commit", "rollback", "tick"].includes(cmd)) {
+                const res = mockDispatch(cmd);
+                termHistory.push({ type: "ok", text: `ok:true ${res.summary}` });
+            } else {
+                termHistory.push({ type: "ok", text: `mock-ok: '${line}' accepted (no VFS; use 'help')` });
+            }
+            if (currentModalKey === "terminal") renderModal("terminal");
         }
 
-        // Constellation drag, select, double-click
-        const cCanvas = document.getElementById("constellationCanvas");
-        const cCtx = cCanvas.getContext("2d");
-
-        function canvasCoords(e) {
-            const rect = cCanvas.getBoundingClientRect();
-            return {
-                x: (e.clientX - rect.left) * (cCanvas.width / rect.width),
-                y: (e.clientY - rect.top) * (cCanvas.height / rect.height)
+        function renderModal(key) {
+            const titles = {
+                node: "Node (local) — 状態インスペクタ",
+                timeline: "Timeline — イベントフィルタ＆履歴",
+                terminal: "Terminal — kron CLI 退避コンソール",
+                storage: "Storage — ランタイム境界マップ",
+                trash: "Trash — バッファ回収キュー",
+                memory: "記憶 — 3層データ境界図",
+                thought: "思考 — 仮案ゲート（Draft -> Trial）",
+                mesh: "連鎖 — ピア余剰＆鮮度テーブル",
+                generation: "世代 — Trial / Commit / Rollback 制御",
+                attunement: "調律 — 負荷ブレーキ＆縮退テスト"
             };
+            const modal = document.getElementById("win-modal");
+            document.getElementById("modal-title").textContent = titles[key] || "Modal";
+            const body = document.getElementById("modal-body");
+            const genStr = `#${String(activeSnap.gen ?? 0).padStart(4, "0")}`;
+            const cntStr = `${(activeSnap.counter ?? 0).toLocaleString()} ▲`;
+
+            if (key === "terminal") {
+                body.innerHTML = `
+          <div class="term-wrap mono">
+            <div class="term-chips">
+              ${["status", "snapshot", "peers", "events", "trial", "commit", "rollback", "tick", "clear"].map((c) =>
+                    `<button type="button" class="btn" data-term-cmd="${c}">${c}</button>`
+                ).join("")}
+            </div>
+            <div id="term-log" class="term-log">${termHistory.map((h) =>
+                    `<div class="${h.type === "cmd" ? "term-line-cmd" : "term-line-ok"}">${h.text}</div>`
+                ).join("")}</div>
+            <div class="term-input-row">
+              <span style="color:var(--teal);">kron&gt;</span>
+              <input id="term-input" class="term-input mono" type="text" placeholder="コマンドを入力して Enter（例: status, trial, commit）" autocomplete="off" />
+            </div>
+          </div>
+        `;
+                const logEl = document.getElementById("term-log");
+                logEl.scrollTop = logEl.scrollHeight;
+                const inputEl = document.getElementById("term-input");
+                inputEl.focus();
+                inputEl.addEventListener("keydown", (e) => {
+                    if (e.key === "Enter") { runCliCommand(inputEl.value); inputEl.value = ""; }
+                    else if (e.key === "ArrowUp" && cmdHistory.length) {
+                        historyIdx = Math.min(cmdHistory.length - 1, historyIdx + 1);
+                        inputEl.value = cmdHistory[historyIdx];
+                    }
+                });
+                body.querySelectorAll("[data-term-cmd]").forEach((b) =>
+                    b.addEventListener("click", () => runCliCommand(b.dataset.termCmd))
+                );
+            } else if (key === "node") {
+                body.innerHTML = `
+          <div class="metric-grid mono">
+            <div class="metric-card"><div class="muted">PHASE</div><div class="metric-val">${activeSnap.phase}</div></div>
+            <div class="metric-card"><div class="muted">GENERATION</div><div class="metric-val">${genStr}</div></div>
+            <div class="metric-card"><div class="muted">MONOTONIC</div><div class="metric-val">${cntStr}</div></div>
+          </div>
+          <div class="code-box mono">${JSON.stringify({ ok: true, mode: "mock", socket: activeSnap.socket, load_sample: activeSnap.load_sample, peers: activeSnap.peers.length }, null, 2)}</div>
+        `;
+            } else if (key === "timeline") {
+                const filtered = eventsLog.filter((e) => timelineFilter === "all" || e.kind === timelineFilter);
+                body.innerHTML = `
+          <div class="row" style="margin-bottom:10px;">
+            ${["all", "gen", "tick", "sync"].map((f) =>
+                    `<button type="button" class="btn ${timelineFilter === f ? "primary" : ""}" data-tl-filter="${f}">${f}</button>`
+                ).join("")}
+            <button type="button" class="btn" id="tl-clear" style="margin-left:auto;">表示をクリア (mock)</button>
+          </div>
+          ${filtered.map((e) =>
+                    `<div class="check-row"><span class="mono">[${e.ts}] <strong>${e.label}</strong></span><span class="muted mono">${e.detail}</span></div>`
+                ).join("") || '<div class="muted">該当イベントなし</div>'}
+        `;
+                body.querySelectorAll("[data-tl-filter]").forEach((b) =>
+                    b.addEventListener("click", () => { timelineFilter = b.dataset.tlFilter; renderModal("timeline"); })
+                );
+                document.getElementById("tl-clear").addEventListener("click", () => {
+                    eventsLog = []; pushEvent("sync", "drain", "mock ok"); renderModal("timeline");
+                });
+            } else if (key === "storage") {
+                const rows = [
+                    ["/usr/local/bin/krond", "ro (0755)", "単一ライター常駐デーモン"],
+                    ["/run/kron/krond.sock", "tmpfs", "NDJSON IPC ソケット"],
+                    ["/var/lib/kron", "rw (opt)", "第2段階アトミック復元領域"],
+                    ["/dev/vda", "ro", "擬似 VFS なし・外部委譲"]
+                ];
+                body.innerHTML = rows.map(([p, mode, desc]) =>
+                    `<div class="mount-row mono"><span>${p}</span><span class="pill">${mode}</span><span class="muted">${desc}</span></div>`
+                ).join("");
+            } else if (key === "trash") {
+                body.innerHTML = `
+          ${trashItems.map((t, i) =>
+                    `<label class="check-row"><span><input type="checkbox" data-trash-idx="${i}" ${t.checked ? "checked" : ""}/> ${t.label}</span><span class="pill">回収候補</span></label>`
+                ).join("") || '<div class="muted">回収キューは空です（不可逆カウンタは維持）</div>'}
+          <div class="row" style="margin-top:12px;">
+            <button type="button" class="btn warn" id="trash-drain">選択項目を回収 (mock ok)</button>
+            <span class="muted mono">counter: ${cntStr}</span>
+          </div>
+        `;
+                body.querySelectorAll("[data-trash-idx]").forEach((cb) =>
+                    cb.addEventListener("change", () => { trashItems[Number(cb.dataset.trashIdx)].checked = cb.checked; })
+                );
+                document.getElementById("trash-drain").addEventListener("click", () => {
+                    trashItems = trashItems.filter((t) => !t.checked);
+                    mockDispatch("tick");
+                    renderModal("trash");
+                });
+            } else if (key === "memory") {
+                body.innerHTML = `
+          <div class="layer-grid">
+            <div class="layer-col"><h4>第1層: 世代連動</h4><div class="muted">Trial / Commit / Rollback で追従する作業状態。</div></div>
+            <div class="layer-col"><h4>第2層: 代謝</h4><div class="muted">負荷サンプルや鮮度キャッシュなど揮発する観測。</div></div>
+            <div class="layer-col"><h4>第3層: 不可逆</h4><div class="muted">単調増加カウンタ・監査刻印。巻き戻し禁止。</div></div>
+          </div>
+        `;
+            } else if (key === "thought") {
+                body.innerHTML = `
+          <textarea id="draft-editor" class="code-box" style="width:100%;height:96px;resize:vertical;">${draftText}</textarea>
+          <div class="row" style="margin:10px 0;">
+            <label><input type="checkbox" id="chk-redact" ${draftChecks.redact ? "checked" : ""}/> 秘匿情報除外済み</label>
+            <label><input type="checkbox" id="chk-schema" ${draftChecks.schema ? "checked" : ""}/> スキーマ検証済み</label>
+          </div>
+          <button type="button" class="btn primary" id="promote-trial">検証ゲートを通過して Trial へ投入 (mock ok)</button>
+        `;
+                document.getElementById("draft-editor").addEventListener("input", (e) => { draftText = e.target.value; });
+                document.getElementById("chk-redact").addEventListener("change", (e) => { draftChecks.redact = e.target.checked; });
+                document.getElementById("chk-schema").addEventListener("change", (e) => { draftChecks.schema = e.target.checked; });
+                document.getElementById("promote-trial").addEventListener("click", () => {
+                    mockDispatch("trial");
+                    document.getElementById("cmdk-status").textContent = "直近: 仮案を Trial へ投入 (mock-ok)";
+                });
+            } else if (key === "mesh") {
+                body.innerHTML = activeSnap.peers.length
+                    ? activeSnap.peers.map((p) => `
+              <div style="padding:7px 0;border-bottom:1px solid rgba(118,206,222,0.12);">
+                <div class="row" style="justify-content:space-between;"><strong class="mono">${p.id}</strong><span class="mono muted">${p.surplus} · fresh ${p.fresh}%</span></div>
+                <div class="bar-track"><div class="bar-fill ${p.fresh < 40 ? "warn" : ""}" style="width:${p.fresh}%;"></div></div>
+              </div>
+            `).join("")
+                    : '<div class="muted">分断中（単独ノードで継続稼働・mock ok）</div>';
+            } else if (key === "generation") {
+                body.innerHTML = `
+          <div class="flow-steps">
+            <div class="flow-step ${activeSnap.phase === "Stable" ? "active" : ""}"><strong>Stable</strong><div class="muted">確定世代 ${genStr}</div></div>
+            <div class="flow-step ${activeSnap.phase === "Trial" ? "active" : ""}"><strong>Trial</strong><div class="muted">可逆な試行中</div></div>
+            <div class="flow-step"><strong>Commit</strong><div class="muted">gen+1 へ昇格</div></div>
+          </div>
+          <div class="row">
+            <button type="button" class="btn" data-gen-cmd="trial">trial</button>
+            <button type="button" class="btn primary" data-gen-cmd="commit">commit</button>
+            <button type="button" class="btn warn" data-gen-cmd="rollback">rollback</button>
+          </div>
+        `;
+                body.querySelectorAll("[data-gen-cmd]").forEach((b) =>
+                    b.addEventListener("click", () => {
+                        const res = mockDispatch(b.dataset.genCmd);
+                        document.getElementById("cmdk-status").textContent = `直近: ${res.summary}`;
+                        renderModal("generation");
+                    })
+                );
+            } else if (key === "attunement") {
+                const load = activeSnap.load_sample ?? 22;
+                body.innerHTML = `
+          <label class="mono" style="display:block;margin-bottom:8px;">モック負荷シミュレーション: <strong>${load}%</strong>
+            <input id="load-slider" type="range" min="0" max="100" value="${load}" style="width:100%;margin-top:6px;" />
+          </label>
+          <div class="row">
+            <button type="button" class="btn warn" id="force-degraded">Degraded へ縮退切替 (mock)</button>
+            <button type="button" class="btn primary" id="force-stable">Stable へ復帰 (mock)</button>
+          </div>
+        `;
+                document.getElementById("load-slider").addEventListener("input", (e) => {
+                    activeSnap.load_sample = Number(e.target.value);
+                    applySnapshot(activeSnap);
+                    renderModal("attunement");
+                });
+                document.getElementById("force-degraded").addEventListener("click", () => {
+                    activeSnap.phase = "Degraded"; activeSnap.load_sample = 92; applySnapshot(activeSnap); renderModal("attunement");
+                });
+                document.getElementById("force-stable").addEventListener("click", () => {
+                    activeSnap.phase = "Stable"; activeSnap.load_sample = 24; applySnapshot(activeSnap); renderModal("attunement");
+                });
+            }
+
+            modal.dataset.phase = activeSnap.phase;
+            modal.classList.remove("hidden");
         }
 
-        cCanvas.addEventListener("pointerdown", (e) => {
-            const pt = canvasCoords(e);
-            const hit = state.peers.find((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < 22);
-            if (!hit) return;
-            state.draggingPeer = hit.id;
-            cCanvas.classList.add("dragging");
-            cCanvas.setPointerCapture(e.pointerId);
-            if (hit.role === "peer" && hit.status !== "stale") {
-                state.selectedOffload = hit.id;
-                renderDOM();
-            }
-        });
-
-        cCanvas.addEventListener("pointermove", (e) => {
-            const pt = canvasCoords(e);
-            if (state.draggingPeer) {
-                const p = state.peers.find((item) => item.id === state.draggingPeer);
-                if (p) {
-                    p.x = Math.max(48, Math.min(cCanvas.width - 48, pt.x));
-                    p.y = Math.max(42, Math.min(cCanvas.height - 42, pt.y));
-                }
-                return;
-            }
-            const hit = state.peers.find((p) => Math.hypot(p.x - pt.x, p.y - pt.y) < 22);
-            state.hoveredPeer = hit ? hit.id : null;
-            if (hit) peerInspector.textContent = `${hit.id} · ${hit.status} · load ${hit.load}% · ${hit.spare} · rtt ${hit.rtt}`;
-        });
-
-        function releaseDrag() {
-            state.draggingPeer = null;
-            cCanvas.classList.remove("dragging");
+        function openModal(key) {
+            currentModalKey = key;
+            document.querySelectorAll(".rail-item[data-modal]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.modal === key)));
+            document.querySelectorAll('.dock-btn[data-dock]:not([data-dock="cmdk"])').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.dock === key)));
+            renderModal(key);
         }
-        cCanvas.addEventListener("pointerup", releaseDrag);
-        cCanvas.addEventListener("pointercancel", releaseDrag);
 
-        cCanvas.addEventListener("dblclick", (e) => {
-            const pt = canvasCoords(e);
-            const hit = state.peers.find((p) => p.role === "peer" && p.status !== "stale" && Math.hypot(p.x - pt.x, p.y - pt.y) < 24);
-            if (hit) {
-                state.selectedOffload = hit.id;
-                showToast(`offload target locked: ${hit.id}`);
-                renderDOM();
-            }
+        function closeModal() {
+            currentModalKey = null;
+            document.getElementById("win-modal").classList.add("hidden");
+            document.querySelectorAll(".rail-item[data-modal]").forEach((b) => b.setAttribute("aria-pressed", "false"));
+            document.querySelectorAll('.dock-btn[data-dock]:not([data-dock="cmdk"])').forEach((b) => b.setAttribute("aria-pressed", "false"));
+        }
+
+        function applySnapshot(snap) {
+            activeSnap = snap;
+            const runcat = document.getElementById("runcat");
+            runcat.dataset.phase = snap.phase;
+            document.getElementById("clock-utc").textContent = snap.utc;
+            document.querySelectorAll(".win").forEach((w) => { w.dataset.phase = snap.phase; });
+            const load = snap.load_sample ?? 24;
+            runcat.style.setProperty("--stride", `${Math.max(0.2, 0.72 - (load / 100) * 0.48).toFixed(2)}s`);
+            const genStr = String(snap.gen ?? 0).padStart(4, "0");
+            const cntStr = (snap.counter ?? 0).toLocaleString();
+            document.getElementById("phase-gen").textContent = `${snap.phase.toLowerCase()} // #${genStr}`;
+            document.getElementById("load-badge").textContent = `${load}% load`;
+            document.getElementById("conn-summary").textContent = snap.connected
+                ? `${snap.peers.length} peers connected via ${snap.socket}`
+                : `mock ok (VM offline) · ${snap.socket}`;
+            document.getElementById("counter-chip").textContent = `[ ${cntStr} ▲ ]`;
+            document.getElementById("dock-summary").textContent = `${cntStr} ▲ | 巻き戻し不可`;
+            document.getElementById("peer-rows").innerHTML = snap.peers.length
+                ? snap.peers.map((p) => `<div class="peer-item"><span class="peer-dot ${p.tone}"></span><span>${p.id} — ${p.state}</span></div>`).join("")
+                : '<div class="muted" style="font-size:11.5px;">周辺ノードなし（単独モック稼働）</div>';
+        }
+
+        function drawAtomField() {
+            const canvas = document.getElementById("field-canvas");
+            const rect = canvas.getBoundingClientRect();
+            const dpr = window.devicePixelRatio || 1;
+            canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+            canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+            const ctx = canvas.getContext("2d");
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            const cx = rect.width * 0.52, cy = rect.height * 0.52;
+            const rx = Math.min(rect.width, rect.height) * 0.44, ry = rx * 0.34;
+            const isTrial = activeSnap.phase === "Trial", isDegraded = activeSnap.phase === "Degraded";
+            const baseRgb = isTrial ? "243, 180, 77" : "87, 227, 212";
+            const alpha = isDegraded ? 0.25 : !activeSnap.connected ? 0.32 : 0.52;
+            ctx.clearRect(0, 0, rect.width, rect.height);
+            const orbits = [
+                { tilt: 0.0, speed: 0.55, phaseOffset: 0.3, scale: 1.0, electrons: 2 },
+                { tilt: 1.05, speed: -0.42, phaseOffset: 1.8, scale: 0.94, electrons: 2 },
+                { tilt: -1.05, speed: 0.36, phaseOffset: 3.4, scale: 0.88, electrons: 2 }
+            ];
+            orbits.forEach((orb, idx) => {
+                ctx.save(); ctx.translate(cx, cy);
+                ctx.rotate(orb.tilt + (REDUCED_MOTION ? 0 : simTime * 0.08 * (idx % 2 === 0 ? 1 : -1)));
+                const a = rx * orb.scale, b = ry * orb.scale;
+                ctx.beginPath(); ctx.ellipse(0, 0, a, b, 0, 0, Math.PI * 2);
+                ctx.strokeStyle = `rgba(${baseRgb}, ${alpha * (idx === 0 ? 1 : 0.72)})`;
+                ctx.lineWidth = idx === 0 ? 1.6 : 1.15; ctx.stroke();
+                for (let e = 0; e < orb.electrons; e++) {
+                    const angle = (REDUCED_MOTION ? orb.phaseOffset : simTime * orb.speed + orb.phaseOffset) + e * Math.PI;
+                    const depth = (Math.sin(angle) + 1) * 0.5;
+                    ctx.beginPath(); ctx.arc(Math.cos(angle) * a, Math.sin(angle) * b, 3.2 + depth * 2.4, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(${idx === 2 ? "243, 180, 77" : baseRgb}, ${0.35 + depth * 0.65})`; ctx.fill();
+                }
+                ctx.restore();
+            });
+            const haloR = rx * 1.06 + (REDUCED_MOTION ? 0 : Math.sin(simTime * 1.6) * 5);
+            ctx.beginPath(); ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(118, 206, 222, ${alpha * 0.35})`; ctx.lineWidth = 1; ctx.stroke();
+            const pulse = REDUCED_MOTION ? 0 : Math.sin(simTime * 2.6) * 2.2;
+            const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 28 + pulse * 3);
+            glow.addColorStop(0, `rgba(${baseRgb}, 0.85)`); glow.addColorStop(1, `rgba(${baseRgb}, 0)`);
+            ctx.beginPath(); ctx.arc(cx, cy, 28 + pulse * 3, 0, Math.PI * 2); ctx.fillStyle = glow; ctx.fill();
+            ctx.beginPath(); ctx.arc(cx, cy, 8.5 + pulse * 0.5, 0, Math.PI * 2);
+            ctx.fillStyle = isTrial ? "#f3b44d" : "#57e3d4"; ctx.fill();
+        }
+
+        let topZ = 16;
+        document.querySelectorAll(".win").forEach((win) => {
+            const bar = win.querySelector(".win-titlebar");
+            let dragging = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
+            bar.addEventListener("pointerdown", (e) => {
+                if (e.target.closest("button")) return;
+                dragging = true; win.style.zIndex = String(++topZ);
+                const r = win.getBoundingClientRect();
+                origLeft = r.left; origTop = r.top;
+                win.style.left = `${origLeft}px`; win.style.top = `${origTop}px`;
+                win.style.right = "auto"; win.style.bottom = "auto"; win.style.transform = "none";
+                startX = e.clientX; startY = e.clientY; bar.setPointerCapture(e.pointerId);
+            });
+            bar.addEventListener("pointermove", (e) => {
+                if (!dragging) return;
+                win.style.left = `${Math.max(102, Math.min(window.innerWidth - 140, origLeft + (e.clientX - startX)))}px`;
+                win.style.top = `${Math.max(36, Math.min(window.innerHeight - 90, origTop + (e.clientY - startY)))}px`;
+            });
+            bar.addEventListener("pointerup", () => { dragging = false; });
         });
 
-        let time = 0, lastCatSwitch = 0, catFrame = 0;
+        document.querySelectorAll(".rail-item[data-modal]").forEach((b) =>
+            b.addEventListener("click", () => currentModalKey === b.dataset.modal ? closeModal() : openModal(b.dataset.modal))
+        );
+        document.querySelectorAll(".rail-item[data-toggle]").forEach((b) =>
+            b.addEventListener("click", () => {
+                const w = document.getElementById(b.dataset.toggle);
+                b.setAttribute("aria-pressed", String(!w.classList.toggle("hidden")));
+            })
+        );
+        document.querySelectorAll("[data-close-win]").forEach((b) =>
+            b.addEventListener("click", () => {
+                const id = b.dataset.closeWin;
+                document.getElementById(id).classList.add("hidden");
+                const rb = document.querySelector(`.rail-item[data-toggle="${id}"]`);
+                if (rb) rb.setAttribute("aria-pressed", "false");
+            })
+        );
+        document.getElementById("modal-close-dot").addEventListener("click", closeModal);
+        document.getElementById("modal-close-btn").addEventListener("click", closeModal);
 
-        function loop(now) {
-            time += 0.016;
-            curMx += (targetMx - curMx) * 0.08;
-            curMy += (targetMy - curMy) * 0.08;
-            document.documentElement.style.setProperty("--mx", `${curMx.toFixed(2)}%`);
-            document.documentElement.style.setProperty("--my", `${curMy.toFixed(2)}%`);
+        const palette = document.getElementById("cmdk-palette");
+        const fixturesBar = document.querySelector(".fixtures");
+        function togglePalette() {
+            const open = palette.classList.toggle("open");
+            fixturesBar.classList.toggle("shifted", open);
+        }
+        document.getElementById("cmdk-open").addEventListener("click", togglePalette);
+        document.querySelector('[data-dock="cmdk"]').addEventListener("click", togglePalette);
+        document.querySelectorAll('[data-dock]:not([data-dock="cmdk"])').forEach((b) =>
+            b.addEventListener("click", () => currentModalKey === b.dataset.dock ? closeModal() : openModal(b.dataset.dock))
+        );
+        document.querySelectorAll("[data-req]").forEach((b) =>
+            b.addEventListener("click", () => {
+                const res = mockDispatch(b.dataset.req);
+                document.getElementById("cmdk-status").textContent = `直近: ${res.summary}`;
+                if (currentModalKey) renderModal(currentModalKey);
+            })
+        );
+        document.querySelectorAll("[data-snap]").forEach((b) =>
+            b.addEventListener("click", () => {
+                document.querySelectorAll("[data-snap]").forEach((x) => x.setAttribute("aria-selected", "false"));
+                b.setAttribute("aria-selected", "true");
+                applySnapshot(structuredClone(SNAPSHOTS[b.dataset.snap]));
+                if (currentModalKey) renderModal(currentModalKey);
+            })
+        );
 
-            const local = state.peers[0];
-            const target = state.peers.find((p) => p.id === state.selectedOffload) || state.peers[3];
-
-            cCtx.clearRect(0, 0, cCanvas.width, cCanvas.height);
-            for (let i = 1; i < state.peers.length; i++) {
-                const p = state.peers[i];
-                const isTarget = p.id === state.selectedOffload;
-                cCtx.save();
-                cCtx.beginPath();
-                cCtx.moveTo(local.x, local.y);
-                const cx = (local.x + p.x) * 0.5;
-                const cy = (local.y + p.y) * 0.5 - 18;
-                cCtx.quadraticCurveTo(cx, cy, p.x, p.y);
-                cCtx.strokeStyle = p.status === "busy" ? "rgba(240,168,75,0.48)" : p.status === "stale" ? "rgba(93,112,130,0.35)" : isTarget ? "rgba(78,226,192,0.72)" : "rgba(78,226,192,0.28)";
-                cCtx.lineWidth = isTarget ? 2 : 1.2;
-                if (p.status !== "healthy") cCtx.setLineDash([4, 4]);
-                cCtx.stroke();
-                cCtx.restore();
-            }
-
-            if (!reducedMotion && target && target.status !== "stale") {
-                for (const pt of state.particles) {
-                    pt.t = (pt.t + pt.speed * (state.phase === "Trial" ? 1.5 : 1)) % 1;
-                    const u = 1 - pt.t;
-                    const cx = (local.x + target.x) * 0.5;
-                    const cy = (local.y + target.y) * 0.5 - 18;
-                    const px = u * u * local.x + 2 * u * pt.t * cx + pt.t * pt.t * target.x;
-                    const py = u * u * local.y + 2 * u * pt.t * cy + pt.t * pt.t * target.y;
-                    cCtx.beginPath();
-                    cCtx.arc(px, py, 2.1, 0, Math.PI * 2);
-                    cCtx.fillStyle = state.phase === "Trial" ? "#7cc4fa" : "#4ee2c0";
-                    cCtx.fill();
-                }
-            }
-
-            for (const p of state.peers) {
-                const breath = reducedMotion ? 0 : Math.sin(time * 2.1 + p.phase) * 2.2;
-                const r = p.role === "local" ? 8.5 + breath * 0.35 : 6.2;
-                const color = p.status === "busy" ? "#f0a84b" : p.status === "stale" ? "#5d7082" : "#4ee2c0";
-
-                if (p.id === state.selectedOffload && p.role === "peer") {
-                    cCtx.beginPath();
-                    cCtx.arc(p.x, p.y, r + 6 + breath, 0, Math.PI * 2);
-                    cCtx.strokeStyle = "rgba(78,226,192,0.35)";
-                    cCtx.lineWidth = 1;
-                    cCtx.stroke();
-                }
-
-                cCtx.beginPath();
-                cCtx.arc(p.x, p.y, r, 0, Math.PI * 2);
-                cCtx.fillStyle = color;
-                cCtx.fill();
-
-                cCtx.fillStyle = "#e8eef4";
-                cCtx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
-                cCtx.textAlign = "center";
-                cCtx.fillText(p.id, p.x, p.y - 14);
-
-                cCtx.fillStyle = "#8fa3b5";
-                cCtx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
-                cCtx.fillText(p.role === "local" ? "local" : `${p.status} · ${p.load}%`, p.x, p.y + 22);
-            }
-
-            const catInterval = Math.max(110, 560 - state.load * 4.5);
-            if (!reducedMotion && now - lastCatSwitch > catInterval) {
-                catFrame = (catFrame + 1) % catFrames.length;
-                lastCatSwitch = now;
-            }
-            drawRuncat(catFrame);
-            drawScope();
+        function loop() {
+            if (!REDUCED_MOTION) simTime = (simTime + (activeSnap.phase === "Degraded" ? 0.014 : 0.032)) % (Math.PI * 200);
+            drawAtomField();
             requestAnimationFrame(loop);
         }
-
-        renderDOM();
+        window.addEventListener("resize", drawAtomField);
+        applySnapshot(activeSnap);
         requestAnimationFrame(loop);
     </script>
 </body>
