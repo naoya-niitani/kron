@@ -1,4 +1,9 @@
 import { useEffect, useState } from "react";
+import {
+    createDisconnectedSnapshot,
+    fetchBridgeSnapshot,
+    type BridgeFetchResult
+} from "./adapters/bridgeSource";
 import { SNAPSHOT_FIXTURES } from "./adapters/fixtureSource";
 import { AtomField } from "./components/AtomField";
 import { CommandPalette } from "./components/CommandPalette";
@@ -11,12 +16,28 @@ import type { NodeSnapshot, SnapshotPhase } from "./types/snapshot";
 import "./styles/canvas.css";
 
 export type MockCmd = "trial" | "commit" | "rollback" | "tick";
+type SourceMode = "fixture" | "bridge";
 
 const PHASES: SnapshotPhase[] = ["Stable", "Trial", "Degraded", "Disconnected"];
+const BRIDGE_POLL_MS = 3000;
 
 export function App() {
+    const [sourceMode, setSourceMode] = useState<SourceMode>(() =>
+        import.meta.env.VITE_KRON_SNAPSHOT_URL ? "bridge" : "fixture"
+    );
     const [selectedFixture, setSelectedFixture] = useState<SnapshotPhase>("Stable");
-    const [snapshot, setSnapshot] = useState<NodeSnapshot>(() => structuredClone(SNAPSHOT_FIXTURES.Stable));
+    const [snapshot, setSnapshot] = useState<NodeSnapshot>(() =>
+        import.meta.env.VITE_KRON_SNAPSHOT_URL
+            ? createDisconnectedSnapshot()
+            : structuredClone(SNAPSHOT_FIXTURES.Stable)
+    );
+    const [bridgeMeta, setBridgeMeta] = useState<BridgeFetchResult>({
+        snapshot: createDisconnectedSnapshot(),
+        source: "disconnected",
+        error: import.meta.env.VITE_KRON_SNAPSHOT_URL
+            ? "waiting for initial poll"
+            : "VITE_KRON_SNAPSHOT_URL is not configured"
+    });
     const [activeModal, setActiveModal] = useState<ModalId | null>(null);
     const [paletteOpen, setPaletteOpen] = useState(false);
     const [statusText, setStatusText] = useState("直近: 待機中 (mock-ok)");
@@ -42,7 +63,56 @@ export function App() {
         setEventsLog((prev) => [{ ts, kind, label, detail }, ...prev].slice(0, 12));
     };
 
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+                e.preventDefault();
+                setPaletteOpen((prev) => !prev);
+            } else if (e.key === "Escape") {
+                setPaletteOpen(false);
+                setActiveModal(null);
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, []);
+
+    useEffect(() => {
+        if (sourceMode !== "bridge") return;
+
+        let active = true;
+        const controller = new AbortController();
+
+        const poll = async () => {
+            const result = await fetchBridgeSnapshot({ signal: controller.signal });
+            if (!active) return;
+            setBridgeMeta(result);
+            setSnapshot(result.snapshot);
+            setStatusText(
+                result.source === "bridge"
+                    ? `bridge: ${result.snapshot.phase} #${result.snapshot.gen ?? "----"}`
+                    : `disconnected: ${result.error ?? "no bridge"}`
+            );
+        };
+
+        void poll();
+        const timer = window.setInterval(() => {
+            void poll();
+        }, BRIDGE_POLL_MS);
+
+        return () => {
+            active = false;
+            controller.abort();
+            window.clearInterval(timer);
+        };
+    }, [sourceMode]);
+
     const dispatchMock = (cmd: MockCmd) => {
+        if (sourceMode === "bridge") {
+            setStatusText("bridge モード中は読み取り専用です（操作は kron CLI へ退避）");
+            return;
+        }
+
         setSnapshot((prev) => {
             const nextCounter = (prev.counter ?? 0) + 1;
             const beforeGen = prev.gen ?? 42;
@@ -106,11 +176,13 @@ export function App() {
                     {
                         type: "ok" as const,
                         text: JSON.stringify({
-                            ok: true,
+                            ok: snapshot.connected,
+                            source: sourceMode,
                             phase: snapshot.phase,
                             gen: snapshot.gen,
                             load: snapshot.load_sample,
-                            counter: snapshot.counter
+                            counter: snapshot.counter,
+                            escape: `KRON_SOCK=${snapshot.socket} kron --json status`
                         })
                     }
                 ];
@@ -122,7 +194,7 @@ export function App() {
                         type: "ok" as const,
                         text: JSON.stringify(
                             {
-                                ok: true,
+                                ok: snapshot.connected,
                                 socket: snapshot.socket,
                                 peers: snapshot.peers.length,
                                 counter: snapshot.counter
@@ -140,7 +212,7 @@ export function App() {
                         type: "ok" as const,
                         text: snapshot.peers.length
                             ? snapshot.peers.map((p) => `${p.id}: ${p.state} (${p.surplus})`).join("\n")
-                            : "no peers (mock)"
+                            : "no live peers (escape: kron --json status)"
                     }
                 ];
             }
@@ -156,10 +228,25 @@ export function App() {
                     }
                 ];
             }
+            if (cmd === "trial" || cmd === "commit" || cmd === "rollback" || cmd === "tick") {
+                if (sourceMode === "bridge") {
+                    return [
+                        ...base,
+                        {
+                            type: "ok" as const,
+                            text: `read-only bridge mode: run '${line}' via kron CLI against ${snapshot.socket}`
+                        }
+                    ];
+                }
+                return [...base, { type: "ok" as const, text: `mock-ok: '${line}' accepted (no VFS)` }];
+            }
             return [...base, { type: "ok" as const, text: `mock-ok: '${line}' accepted (no VFS)` }];
         });
 
-        if (cmd === "trial" || cmd === "commit" || cmd === "rollback" || cmd === "tick") {
+        if (
+            sourceMode === "fixture" &&
+            (cmd === "trial" || cmd === "commit" || cmd === "rollback" || cmd === "tick")
+        ) {
             dispatchMock(cmd);
         }
     };
@@ -171,21 +258,6 @@ export function App() {
     const toggleWindow = (id: ToggleWindowId) => {
         setOpenWindows((prev) => ({ ...prev, [id]: !prev[id] }));
     };
-
-
-    useEffect(() => {
-        const onKeyDown = (e: KeyboardEvent) => {
-            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-                e.preventDefault();
-                setPaletteOpen((prev) => !prev);
-            } else if (e.key === "Escape") {
-                setPaletteOpen(false);
-                setActiveModal(null);
-            }
-        };
-        window.addEventListener("keydown", onKeyDown);
-        return () => window.removeEventListener("keydown", onKeyDown);
-    }, []);
 
     return (
         <div className="kron-shell">
@@ -223,15 +295,19 @@ export function App() {
                         setEventsLog([]);
                         pushEvent("sync", "drain", "mock ok");
                     }}
-                    onSetLoad={(load) => setSnapshot((prev) => ({ ...prev, load_sample: load }))}
-                    onForcePhase={(phase) =>
+                    onSetLoad={(load) => {
+                        if (sourceMode === "bridge") return;
+                        setSnapshot((prev) => ({ ...prev, load_sample: load }));
+                    }}
+                    onForcePhase={(phase) => {
+                        if (sourceMode === "bridge") return;
                         setSnapshot((prev) => ({
                             ...prev,
                             connected: true,
                             phase,
                             load_sample: phase === "Degraded" ? 92 : 24
-                        }))
-                    }
+                        }));
+                    }}
                 />
             </div>
 
@@ -244,14 +320,31 @@ export function App() {
 
             <CommandPalette open={paletteOpen} statusText={statusText} onDispatch={dispatchMock} />
 
-            <div className={`fixtures ${paletteOpen ? "shifted" : ""}`} role="tablist" aria-label="Snapshot preview">
+            <div
+                className={`fixtures ${paletteOpen ? "shifted" : ""}`}
+                role="tablist"
+                aria-label="Snapshot preview"
+            >
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sourceMode === "bridge"}
+                    title={bridgeMeta.error ?? "bridge"}
+                    onClick={() => {
+                        setSourceMode("bridge");
+                        setSnapshot(createDisconnectedSnapshot());
+                    }}
+                >
+                    Bridge
+                </button>
                 {PHASES.map((p) => (
                     <button
                         key={p}
                         type="button"
                         role="tab"
-                        aria-selected={selectedFixture === p}
+                        aria-selected={sourceMode === "fixture" && selectedFixture === p}
                         onClick={() => {
+                            setSourceMode("fixture");
                             setSelectedFixture(p);
                             setSnapshot(structuredClone(SNAPSHOT_FIXTURES[p]));
                         }}
