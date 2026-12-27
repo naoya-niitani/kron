@@ -35,3 +35,9 @@ infra/qemu/share/*
 infra/tarballs/*.tar.xz
 infra/kernel/
 infra/qemu/env.local.sh
+
+# Node / pnpm / Vite build artifacts
+/.pnpm-store/
+ui/canvas/dist/
+ui/canvas/node_modules/
+*.tsbuildinfo

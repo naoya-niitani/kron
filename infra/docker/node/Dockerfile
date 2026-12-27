@@ -8,6 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt update && apt install -y --no-install-recommends \
     ca-certificates \
     curl \
+    gnupg \
     git \
     procps \
     build-essential \
@@ -16,7 +17,6 @@ RUN apt update && apt install -y --no-install-recommends \
     musl-tools \
     && rm -rf /var/lib/apt/lists/*
 
-# rust-toolchain.toml に合わせた最小ツールチェーンを導入
 COPY rust-toolchain.toml /tmp/rust-toolchain.toml
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
@@ -29,5 +29,11 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     && rustup default "${CHANNEL}" \
     && rm -f /tmp/rust-toolchain.toml \
     && chmod -R a+rX /usr/local/rustup /usr/local/cargo
+
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt update && apt install -y --no-install-recommends nodejs \
+    && corepack enable \
+    && corepack prepare pnpm@latest --activate \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
