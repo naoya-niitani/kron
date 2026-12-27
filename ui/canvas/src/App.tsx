@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SNAPSHOT_FIXTURES } from "./adapters/fixtureSource";
 import { AtomField } from "./components/AtomField";
 import { CommandPalette } from "./components/CommandPalette";
@@ -171,6 +171,21 @@ export function App() {
     const toggleWindow = (id: ToggleWindowId) => {
         setOpenWindows((prev) => ({ ...prev, [id]: !prev[id] }));
     };
+
+
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+                e.preventDefault();
+                setPaletteOpen((prev) => !prev);
+            } else if (e.key === "Escape") {
+                setPaletteOpen(false);
+                setActiveModal(null);
+            }
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, []);
 
     return (
         <div className="kron-shell">

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { MockCmd } from "../App";
 import type { NodeSnapshot } from "../types/snapshot";
 import type { ModalId } from "./IconRail";
@@ -67,6 +67,13 @@ export function InspectorModal({
         { id: "ev-2", label: "破棄済み下書きスニペット (outer-draft)", checked: true },
         { id: "ev-3", label: "期限切れピア観測キャッシュ (peer-09)", checked: false }
     ]);
+    const termInputRef = useRef<HTMLInputElement | null>(null);
+
+    useEffect(() => {
+        if (modal === "terminal") {
+            termInputRef.current?.focus();
+        }
+    }, [modal]);
 
     if (!modal) return null;
 
