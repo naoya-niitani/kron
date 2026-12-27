@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::{ErrorBody, ErrorCode, Request, Response, PROTOCOL_VERSION};
+use crate::{ErrorBody, ErrorCode, PROTOCOL_VERSION, Request, Response};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodecError {
@@ -441,7 +441,7 @@ fn parse_json_string(raw: &str) -> Result<String, CodecError> {
             _ => {
                 return Err(CodecError::InvalidJson(
                     "invalid escape sequence".to_string(),
-                ))
+                ));
             }
         }
     }

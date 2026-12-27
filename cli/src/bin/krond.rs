@@ -119,6 +119,17 @@ fn main() {
         }
     }
 
-    let _ = fs::remove_file(&sock_path);
+    cleanup_socket(&sock_path);
     eprintln!("krond: stopped");
+}
+
+fn cleanup_socket(sock_path: &std::path::Path) {
+    if let Err(err) = fs::remove_file(sock_path)
+        && err.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!(
+            "krond: failed to remove socket {}: {err}",
+            sock_path.display()
+        );
+    }
 }

@@ -13,12 +13,11 @@ pub fn dispatch_request(core: &mut NodeCore, req: &Request) -> Response {
     match req.cmd.as_str() {
         "status" | "snapshot" => ok_status(core, req.id.clone()),
         "tick" => {
-            // NodeCore 側に tick 相当のメソッドがある場合はそれへ置き換える
-            err_resp(
-                req.id.clone(),
-                ErrorCode::UnknownCmd,
-                "tick is not supported by NodeCore yet",
-            )
+            let n = parse_u32_arg(&req.args_json, "n").unwrap_or(1).max(1);
+            for _ in 0..n {
+                let _ = core.advance();
+            }
+            ok_status(core, req.id.clone())
         }
         "health" => {
             if let Some(healthy) = parse_bool_arg(&req.args_json, "healthy") {
